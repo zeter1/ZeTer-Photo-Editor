@@ -22,16 +22,19 @@ export async function verifyRgb16GroupModesUi(client, ports) {
   await verifyGroupModesUi(client,ports,'nested-exclusion');
   await verifyGroupModesUi(client,ports,'nested-soft-light');
   await verifyGroupModesUi(client,ports,'nested-inner-soft-light');
+  await verifyGroupModesUi(client,ports,'nested-dodge-burn');
+  await verifyGroupModesUi(client,ports,'nested-burn-dodge');
 }
 async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) {
-  const nestedContrast=['nested-overlay','nested-hard-light','nested-darken','nested-lighten','nested-difference','nested-exclusion','nested-soft-light','nested-inner-soft-light'].includes(separable);
+  const nestedContrast=['nested-overlay','nested-hard-light','nested-darken','nested-lighten','nested-difference','nested-exclusion','nested-soft-light','nested-inner-soft-light','nested-dodge-burn','nested-burn-dodge'].includes(separable);
   const nested=nestedContrast||['nested-normal','nested-screen','nested-multiply'].includes(separable);
-  const innerMode=separable==='nested-overlay'?'hard-light':separable==='nested-hard-light'?'overlay':separable==='nested-darken'?'lighten':separable==='nested-lighten'?'darken':separable==='nested-difference'?'exclusion':separable==='nested-exclusion'?'difference':separable==='nested-soft-light'?'overlay':separable==='nested-inner-soft-light'?'soft-light':'source-over';
-  const outerContrast=separable==='nested-overlay'?'overlay':separable==='nested-darken'?'darken':separable==='nested-lighten'?'lighten':separable==='nested-difference'?'difference':separable==='nested-exclusion'?'exclusion':separable==='nested-soft-light'?'soft-light':separable==='nested-inner-soft-light'?'overlay':'hard-light';
+  const innerMode=separable==='nested-overlay'?'hard-light':separable==='nested-hard-light'?'overlay':separable==='nested-darken'?'lighten':separable==='nested-lighten'?'darken':separable==='nested-difference'?'exclusion':separable==='nested-exclusion'?'difference':separable==='nested-soft-light'?'overlay':separable==='nested-inner-soft-light'?'soft-light':separable==='nested-dodge-burn'?'color-burn':separable==='nested-burn-dodge'?'color-dodge':'source-over';
+  const outerContrast=separable==='nested-overlay'?'overlay':separable==='nested-darken'?'darken':separable==='nested-lighten'?'lighten':separable==='nested-difference'?'difference':separable==='nested-exclusion'?'exclusion':separable==='nested-soft-light'?'soft-light':separable==='nested-inner-soft-light'?'overlay':separable==='nested-dodge-burn'?'color-dodge':separable==='nested-burn-dodge'?'color-burn':'hard-light';
   const soft=separable==='nested-soft-light'||separable==='nested-inner-soft-light';
-  const bottom=soft?[16383,16384,16385,65535]:nestedContrast?[18000,45000,27000,65535]:[1000,2000,3000,65535];
-  const top=soft?[65534,32767,32769,65535]:nestedContrast?[50000,10000,50001,65535]:[50000,10000,30000,65535];
-  const outer=soft?[16385,32768,65534,65535]:nestedContrast?[10000,42000,33000,65535]:[10000,20000,30000,65535];
+  const dodge=separable==='nested-dodge-burn'||separable==='nested-burn-dodge';
+  const bottom=dodge?[1,65534,32768,65535]:soft?[16383,16384,16385,65535]:nestedContrast?[18000,45000,27000,65535]:[1000,2000,3000,65535];
+  const top=dodge?[65534,1,32767,65535]:soft?[65534,32767,32769,65535]:nestedContrast?[50000,10000,50001,65535]:[50000,10000,30000,65535];
+  const outer=dodge?[0,65535,18001,65535]:soft?[16385,32768,65534,65535]:nestedContrast?[10000,42000,33000,65535]:[10000,20000,30000,65535];
   // Independent word-domain opaque reference, with a round at each group boundary.
   const blend=(b,t,m)=>{
     if(m==='source-over')return t;
@@ -45,6 +48,8 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
       const D=4*b<=M?16*b**3/(M*M)-12*b*b/M+4*b:Math.sqrt(b*M);
       return b+(2*t/M-1)*(D-b);
     }
+    if(m==='color-dodge')return b===0?0:t===65535?65535:Math.min(65535,b*65535/(65535-t));
+    if(m==='color-burn')return b===65535?65535:t===0?0:Math.max(0,65535-(65535-b)*65535/t);
     const pivot=m==='overlay'?b:t;
     return pivot<32768?2*b*t/65535:65535-2*(65535-b)*(65535-t)/65535;
   };

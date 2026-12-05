@@ -1,14 +1,16 @@
 import {
-  affineTransformMaxScale, frameBounds, clamp, layerLocalTransform,
-  multiplyAffineTransforms, normalizeAffineTransform,
+  canvasRgbaPixels, prepareNativeRasterMaskPixels, layerNeedsSemanticRasterWarning,
+  nativeHighDepthPsdSource, highDepthCompositeBackground, exactSeparableFolderModes,
+  nativeRgb16IsolatedGroup, buildNativeRgb16IsolatedComposite,
+} from '../core/native-rgb16-isolated.js';
+import {
+  frameBounds, clamp,
 } from '../core/geometry.js';
 import {
-  createRasterLayer, checkedCanvasSize, DEFAULT_LAYER_FILTERS,
-  sanitizeFilters, sanitizeColorManagement, isLayerVisible,
+  checkedCanvasSize, sanitizeColorManagement, isLayerVisible,
 } from '../core/state.js';
-import { applyMaskControlsAlpha, hexToRgb } from '../core/pixels.js';
 import {
-  createRgba8PixelBuffer, deserializePixelBufferSource,
+  createRgba8PixelBuffer,
   compositePixelBufferLayers, compositeCmykPixelBufferLayers,
   MAX_HIGH_DEPTH_COMPOSITE_BYTES,
 } from '../core/pixel-buffer.js';
@@ -39,14 +41,6 @@ export function createPsdExportController({
     return{x,y,width,height};
   }
   
-  function canvasRgbaPixels(canvas,label){
-    try{
-      return canvas.getContext('2d',{alpha:true,willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data;
-    }catch(error){
-      throw new Error(`${label}: не удалось прочитать пиксели (${error?.message||error})`);
-    }
-  }
-  
   async function renderPsdLayerPixels(layer,bounds){
     const canvas=createCanvas();canvas.width=bounds.width;canvas.height=bounds.height;
     const ctx=canvas.getContext('2d',{alpha:true,willReadFrequently:true});
@@ -61,75 +55,9 @@ export function createPsdExportController({
   }
   
   async function renderPsdMaskPixels(layer,bounds){
-    if(!layer.mask)return null;
-    const canvas=createCanvas();canvas.width=bounds.width;canvas.height=bounds.height;
-    const ctx=canvas.getContext('2d',{alpha:true,willReadFrequently:true});
-    let maskScale=1;
-    if(layer.mask.dataUrl){
-      // Adjustment masks are document-scoped, even when their canonical layer
-      // has the default 1x1 geometry. Exporting through layerLocalTransform
-      // otherwise collapses a full-document raster mask into one pixel.
-      const documentMask=layer.type==='adjustment'||layer.type==='group';
-      const localWidth=documentMask?bounds.width:Math.max(1,Number(layer.width)||1);
-      const localHeight=documentMask?bounds.height:Math.max(1,Number(layer.height)||1);
-      const source=createCanvas();
-      source.width=Math.max(1,Math.ceil(localWidth));
-      source.height=Math.max(1,Math.ceil(localHeight));
-      checkedCanvasSize(source.width,source.height,`PSD mask source «${layer.name||'Без имени'}»`);
-      const sourceCtx=source.getContext('2d',{alpha:true,willReadFrequently:true});
-      const maskLayer=createRasterLayer({
-        name:`${layer.name||'Слой'} — mask`,
-        x:0,y:0,width:localWidth,height:localHeight,
-        scaleX:1,scaleY:1,rotation:0,
-        opacity:1,blendMode:'source-over',dataUrl:layer.mask.dataUrl,
-        filters:{...DEFAULT_LAYER_FILTERS},styles:null,mask:null,
-      });
-      await renderLayer(sourceCtx,maskLayer);
-      const relative=normalizeAffineTransform(layer.mask.transform);
-      const world=documentMask?relative:multiplyAffineTransforms(layerLocalTransform(layer),relative);
-      maskScale=affineTransformMaxScale(world);
-      ctx.setTransform(world.a,world.b,world.c,world.d,world.e-bounds.x,world.f-bounds.y);
-      ctx.drawImage(source,0,0,source.width,source.height,0,0,localWidth,localHeight);
-      ctx.setTransform(1,0,0,1,0,0);
-    }else{
-      ctx.fillStyle='#fff';
-      ctx.fillRect(0,0,canvas.width,canvas.height);
-    }
-    const pixels=canvasRgbaPixels(canvas,`PSD mask «${layer.name||'Без имени'}»`);
-    const alpha=new Uint8ClampedArray(bounds.width*bounds.height);
-    for(let index=0;index<alpha.length;index+=1)alpha[index]=pixels[index*4+3];
-    const controlled=applyMaskControlsAlpha(alpha,bounds.width,bounds.height,{
-      invert:Boolean(layer.mask.invert),
-      density:layer.mask.density??1,
-      feather:layer.mask.dataUrl?(Number(layer.mask.feather)||0)*maskScale:0,
-    });
-    for(let index=0;index<controlled.length;index+=1)pixels[index*4+3]=controlled[index];
-    return pixels;
+    return prepareNativeRasterMaskPixels(layer,bounds,{createCanvas,renderLayer});
   }
-  
-  function layerNeedsSemanticRasterWarning(layer){
-    if(layer.type!=='raster')return true;
-    if(layer.styles)return true;
-    const filters=sanitizeFilters(layer.filters);
-    return Object.keys(DEFAULT_LAYER_FILTERS).some(key=>Math.abs(Number(filters[key])-Number(DEFAULT_LAYER_FILTERS[key]))>1e-9)||
-      Math.abs(Number(layer.scaleX??1)-1)>1e-9||Math.abs(Number(layer.scaleY??1)-1)>1e-9||Math.abs(Number(layer.rotation)||0)>1e-9;
-  }
-  
-  function nativeHighDepthPsdSource(layer){
-    if(!layer?.highDepthSource||layer.type!=='raster'||layerNeedsSemanticRasterWarning(layer))return null;
-    if(!Number.isInteger(Number(layer.x))||!Number.isInteger(Number(layer.y)))return null;
-    try{
-      const buffer=deserializePixelBufferSource(layer.highDepthSource);
-      const supported=buffer.model==='cmyk'?[8,16,32].includes(buffer.bitsPerChannel):buffer.model==='rgb'&&[16,32].includes(buffer.bitsPerChannel);
-      if(!supported)return null;
-      if(buffer.width!==Math.trunc(Number(layer.width))||buffer.height!==Math.trunc(Number(layer.height)))return null;
-      return buffer;
-    }catch(error){
-      console.warn(`PSD/PSB native source «${layer.name||'Без имени'}» не прошёл export validation`,error);
-      return null;
-    }
-  }
-  
+
   function nativePsdBounds(layer,buffer){
     return{x:Math.trunc(Number(layer.x)||0),y:Math.trunc(Number(layer.y)||0),width:buffer.width,height:buffer.height};
   }
@@ -189,83 +117,6 @@ export function createPsdExportController({
     return{items:ordered,reason};
   }
   
-  function highDepthCompositeBackground(exportDoc){
-    if(!exportDoc.background||exportDoc.background==='transparent')return{background:null,reason:null};
-    try{
-      const [r,g,b]=hexToRgb(exportDoc.background);
-      return{background:{rgba:[r/255,g/255,b/255,1],colorSpace:'srgb'},reason:null};
-    }catch(error){
-      return{background:null,reason:'фон документа не является поддерживаемым RGB hex-цветом'};
-    }
-  }
-  
-  const exactSeparableFolderModes = ['multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'];
-  // Bounded topology: one root isolated folder, or exactly two nested Normal/Multiply/Screen/Overlay/Hard Light/Darken/Lighten/Difference/Exclusion/Soft Light folders.
-  // Every subtree must occupy a contiguous interval in bottom-to-top layer order.
-  function nativeRgb16IsolatedGroup(exportDoc){
-    const groups=exportDoc.groups||[];
-    if(groups.length!==1&&groups.length!==2)return null;
-    const roots=groups.filter(group=>!group.parentGroupId);
-    if(roots.length!==1)return null;
-    const root=roots[0], child=groups.length===2?groups.find(group=>group!==root):null;
-    const modes=['source-over',...exactSeparableFolderModes,'color','hue','saturation','luminosity'];
-    if(groups.some(group=>!group.id||!modes.includes(group.blendMode)||group.clipping||
-      (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
-    // Two levels allow Normal/Multiply/Screen/Overlay/Hard Light/Darken/Lighten/Difference/Exclusion/Soft Light on folders, and only Normal on raster layers.
-    if(child&&(child.id===root.id||child.parentGroupId!==root.id||
-      groups.some(group=>!['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light'].includes(group.blendMode))||
-      exportDoc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over')))return null;
-    const ids=new Set(groups.map(group=>group.id));
-    if(exportDoc.layers.some(layer=>(layer.groupId&&!ids.has(layer.groupId))||!modes.includes(layer.blendMode||'source-over')))return null;
-    const contiguous=members=>members.length>0&&members.at(-1)-members[0]+1===members.length;
-    const members=exportDoc.layers.map((layer,index)=>ids.has(layer.groupId)?index:-1).filter(index=>index>=0);
-    if(!contiguous(members))return null;
-    if(child&&!contiguous(exportDoc.layers.map((layer,index)=>layer.groupId===child.id?index:-1).filter(index=>index>=0)))return null;
-    // Root plus each isolated Uint16 RGBA surface, and each prepared RGBA8 folder mask.
-    const bytes=exportDoc.width*exportDoc.height*(8*(groups.length+1)+4*groups.filter(group=>group.mask).length);
-    if(!Number.isSafeInteger(bytes)||bytes>MAX_HIGH_DEPTH_COMPOSITE_BYTES)return null;
-    return {root,child,ids};
-  }
-
-  function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,plan,exportGroups){
-    const background=highDepthCompositeBackground(exportDoc);
-    if(background.reason)throw new Error(background.reason);
-    const metadata=new Map(exportGroups.map(group=>[group.key,group]));
-    const options={bitsPerChannel:16,colorSpace:'srgb',maxBytes:MAX_HIGH_DEPTH_COMPOSITE_BYTES};
-    const build=parent=>{
-      const entries=[];
-      const nested=parent===null?plan.root:parent===plan.root?plan.child:null;
-      let inserted=false;
-      for(let i=0;i<planned.length;i++){
-        const item=planned[i], exported=prepared[i], layer=item.layer;
-        const layerGroupId=layer.groupId||null;
-        const inNested=nested&&(layerGroupId===nested.id||
-          (nested===plan.root&&plan.child&&layerGroupId===plan.child.id));
-        if(inNested){
-          if(!inserted){
-            inserted=true;
-            const groupMetadata=metadata.get(nested.id);
-            if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
-            if(groupMetadata.visible!==false&&groupMetadata.opacity>0){
-              const isolated=build(nested);
-              if(isolated)entries.push({buffer:isolated,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
-                maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null});
-            }
-          }
-          continue;
-        }
-        if(layerGroupId!==(parent?.id||null)||layer.visible===false||Number(layer.opacity??1)<=0)continue;
-        if(!item.nativePixelBuffer)throw new Error('Native RGB16 isolated group source unavailable');
-        entries.push({buffer:item.nativePixelBuffer,x:item.bounds.x,y:item.bounds.y,
-          opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
-          maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null});
-      }
-      if(parent&&!entries.length)return null;
-      return compositePixelBufferLayers(exportDoc.width,exportDoc.height,entries,parent?options:{...options,background:background.background});
-    };
-    return build(null);
-  }
-
   function buildHighDepthComposite(exportDoc,planned,prepared,bitsPerChannel,hasAdjustmentLayers,warnings){
     if(bitsPerChannel<=8||hasAdjustmentLayers)return null;
     const plan=highDepthCompositePlan(exportDoc,planned);

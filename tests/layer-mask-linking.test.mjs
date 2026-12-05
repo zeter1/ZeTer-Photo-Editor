@@ -130,7 +130,7 @@ test('interactive move compensates from the gesture baseline and cancel restores
 
 test('runtime, PSD export and composition root all consume the mask-link transform contract', async () => {
   const root = new URL('../', import.meta.url);
-  const [render, exportController, main, maskController, commandController, gestureController, agents, spec] = await Promise.all([
+  const [render, exportController, main, maskController, commandController, gestureController, agents, spec, nativeGroup] = await Promise.all([
     readFile(new URL('src/core/render.js', root), 'utf8'),
     readFile(new URL('src/document/psd-export-controller.js', root), 'utf8'),
     readFile(new URL('src/main.js', root), 'utf8'),
@@ -139,11 +139,14 @@ test('runtime, PSD export and composition root all consume the mask-link transfo
     readFile(new URL('src/interaction/layer-transform-gesture-controller.js', root), 'utf8'),
     readFile(new URL('AGENTS.md', root), 'utf8'),
     readFile(new URL('docs/architecture/LAYER_MASKS.md', root), 'utf8'),
+    readFile(new URL('src/core/native-rgb16-isolated.js', root), 'utf8'),
   ]);
   assert.match(render, /positionLayerMaskCoverage/);
   assert.match(render, /mask\.transform/);
-  assert.match(exportController, /layerLocalTransform/);
-  assert.match(exportController, /multiplyAffineTransforms/);
+  assert.match(nativeGroup, /layerLocalTransform/);
+  assert.match(nativeGroup, /multiplyAffineTransforms/);
+  assert.match(exportController, /prepareNativeRasterMaskPixels\(layer,bounds,/);
+  assert.match(render, /prepareNativeRasterMaskPixels\(layer,bounds,/);
   assert.match(main, /Связать \/ отвязать растровую маску/);
   assert.match(maskController, /toggleSelectedLayerMaskLink/);
   assert.match(commandController, /preserveRelativeLayerTransform/);
