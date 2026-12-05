@@ -110,9 +110,9 @@ export function nativeRgb16IsolatedGroup(exportDoc){
   const modes=['source-over',...exactSeparableFolderModes,...exactNonSeparableFolderModes];
   if(groups.some(group=>!group.id||!modes.includes(group.blendMode)||group.clipping||
     (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
-  // Two levels allow exact folder modes, and only Normal on raster layers.
+  // Two levels allow the same exact modes on grouped raster layers; root rasters remain Normal.
   if(child&&(child.id===root.id||child.parentGroupId!==root.id||
-    exportDoc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over')))return null;
+    exportDoc.layers.some(layer=>!layer.groupId&&(layer.blendMode||'source-over')!=='source-over')))return null;
   const ids=new Set(groups.map(group=>group.id));
   if(exportDoc.layers.some(layer=>(layer.groupId&&!ids.has(layer.groupId))||!modes.includes(layer.blendMode||'source-over')))return null;
   const contiguous=members=>members.length>0&&members.at(-1)-members[0]+1===members.length;
@@ -167,12 +167,13 @@ export function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,pla
 
 const NATIVE_RGB16_GROUP_PREVIEW_BYTES=32*1024*1024;
 
-// Only the bounded two-level native RGB16 Dodge/Burn and non-separable display path uses
+// Only the bounded two-level native RGB16 advanced folder or raster blend path uses
 // the typed composite. Preserve existing HDR/exposure/filter/paint previews.
 export async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareMask}={}){
   if(rasterOverrides?.size || doc.colorProfile?.kind==='icc')return null;
   const groups=doc.groups||[];
-  if(groups.length!==2||!groups.some(group=>['color-dodge','color-burn',...exactNonSeparableFolderModes].includes(group.blendMode)))return null;
+  if(groups.length!==2||(!groups.some(group=>['color-dodge','color-burn',...exactNonSeparableFolderModes].includes(group.blendMode))&&
+    !doc.layers.some(layer=>layer.groupId&&(layer.blendMode||'source-over')!=='source-over')))return null;
   const plan=nativeRgb16IsolatedGroup(doc);
   if(!plan?.child || highDepthCompositeBackground(doc).reason)return null;
   const pixels=doc.width*doc.height;

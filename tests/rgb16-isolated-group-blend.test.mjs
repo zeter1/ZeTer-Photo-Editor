@@ -453,7 +453,7 @@ test('nested Normal RGB16 masks and partial straight alpha are applied once at e
   }
 });
 
-test('nested RGB16 unsupported topology stays explicit and non-Normal native blends fail closed',async()=>{
+test('nested RGB16 unsupported topology stays explicit even with a supported non-Normal raster mode',async()=>{
   const nested=()=>{
     const doc=make();
     doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:'source-over',visible:true,opacity:.5});
@@ -527,8 +527,8 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
 });
 
 test('two-level RGB16 rejects modes and geometry outside its bounded contract',async()=>{
-  for(const change of [d=>d.layers[2].blendMode='soft-light',d=>d.layers[2].blendMode='color-dodge',d=>d.layers[2].blendMode='color-burn',d=>d.layers[2].blendMode='color',d=>d.groups[1].blendMode='pass-through',
-    d=>d.layers[2].blendMode='multiply',d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
+  for(const change of [d=>d.layers[2].blendMode='unsupported',d=>d.layers[0].blendMode='multiply',d=>d.groups[1].blendMode='pass-through',
+   d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
     d=>d.groups[1].parentGroupId=null,d=>d.colorProfile={kind:'icc'}]){
     const doc=make();doc.groups[0].blendMode='multiply';
     doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:'screen',visible:true,opacity:.5});
@@ -686,7 +686,7 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
   if(requiredModes.includes('color'))assert.equal(exercised,112*12);
 }
 
-test('native Dodge/Burn display path keeps unsupported preview states on the existing renderer and validates budget before masks',async()=>{
+test('native advanced RGB16 display path keeps unsupported preview states on the existing renderer and validates budget before masks',async()=>{
   const nested=()=>{
     const doc=make();
     Object.assign(doc.groups[0],{blendMode:'color-dodge',opacity:1});
@@ -698,9 +698,9 @@ test('native Dodge/Burn display path keeps unsupported preview states on the exi
   const variants=[
     d=>d.groups[1].parentGroupId=null,
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over'}),
-    d=>d.layers[2].blendMode='color',
+    d=>d.layers[2].blendMode='unsupported',
     d=>d.groups[1].blendMode='pass-through',
-    d=>d.layers[2].blendMode='multiply',
+    d=>d.layers[0].blendMode='multiply',
     d=>d.layers[2].clipping=true,
     d=>d.layers[2].scaleX=2,
     d=>d.layers[2].x=.5,
@@ -769,4 +769,104 @@ test('bounded non-separable preview skips hidden masks, and rejects damaged visi
   assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask:noMask}),null);
   await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
   assert.equal(JSON.stringify(doc),before);
+});
+
+test('nested RGB16 raster Multiply blends against the immediate isolated backdrop before outer Color Dodge',async()=>{
+  const doc=make();
+  Object.assign(doc.groups[0],{blendMode:'color-dodge',opacity:1});
+  doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:'source-over',visible:true,opacity:1});
+  doc.layers=[layer('root',[1000,2000,3000,65535]),layer('outer base',[20000,30000,40000,65535],'g'),
+    layer('inner base',[32768,20000,10000,65535],'inner'),layer('inner top',[32768,40000,60000,65535],'inner','multiply')];
+  const expected=[1333,2458,3487,65535],before=JSON.stringify(doc);
+  const out=await controller().prepareDocument(doc);
+  assert.deepEqual([...out.compositePixelBuffer.data],expected);
+  assert.equal(out.composite,null);
+  const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask(){throw Error('unexpected mask');}});
+  assert.deepEqual([...preview.data],expected);
+  for(const encode of [encodePsd,encodePsb]){
+    const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+    const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10);
+    assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected]);
+    const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+    const top=parsed.layers.find(l=>l.name==='inner top');
+    assert.equal(top.blendMode,'multiply');
+    assert.equal(top.groupKey,parsed.groups.find(g=>g.name==='inner').key);
+    assert.deepEqual([...top.pixelBuffer.data],[32768,40000,60000,65535]);
+  }
+  assert.equal(JSON.stringify(doc),before);
+});
+
+test('all 16 RGB16 raster modes at either isolated level: independent word oracle, masks, PSD/PSB, typed preview and no mutation',async()=>{
+  const M=65535;
+  const nonsep=['color','hue','saturation','luminosity'];
+  const modes=['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonsep];
+  const blend=(b,s,m)=>{
+    switch(m){
+      case 'multiply':return b*s/M;
+      case 'screen':return b+s-b*s/M;
+      case 'overlay':case 'hard-light':return (m==='overlay'?b:s)<32768?2*b*s/M:M-2*(M-b)*(M-s)/M;
+      case 'darken':return Math.min(b,s);
+      case 'lighten':return Math.max(b,s);
+      case 'difference':return Math.abs(b-s);
+      case 'exclusion':return b+s-2*b*s/M;
+      case 'soft-light':return 2*s<=M?b*b/M+2*s*b*(M-b)/(M*M):b+(2*s/M-1)*((4*b<=M?16*b**3/(M*M)-12*b*b/M+4*b:Math.sqrt(b*M))-b);
+      case 'color-dodge':return b===0?0:s===M?M:Math.min(M,b*M/(M-s));
+      case 'color-burn':return b===M?M:s===0?0:Math.max(0,M-(M-b)*M/s);
+      default:return s;
+    }
+  };
+  const over=(b,s,k,m)=>{
+    const ab=b[3]/M,as=s[3]/M*k,ao=as+ab*(1-as);
+    if(!as)return b.slice();
+    const mixed=nonsep.includes(m)?referenceNonSeparable(b,s,m):b.slice(0,3).map((v,i)=>blend(v,s[i],m));
+    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+mixed[i]*as*ab)/ao)).concat(Math.round(ao*M));
+  };
+  const rendering={createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}};
+  const exporter=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering});
+  const prepareMask=(layer,bounds)=>prepareNativeRasterMaskPixels(layer,bounds,rendering);
+  const fixtures=[
+    {root:[1000,2000,3000,M],outer:[20000,30000,40000,M],inner:[32768,20000,10000,M],top:[32768,40000,60000,M],opaque:true},
+    {root:[10001,42003,32767,32768],outer:[20007,50009,32768,40015],inner:[16383,16384,16385,50021],top:[60013,10017,32767,50021]},
+    {root:[M,0,32768,M],outer:[0,M,32767,M],inner:[0,M,1,M],top:[M,0,M-1,M],opaque:true},
+    {root:[10001,20003,50005,0],outer:[45007,10009,40011,27015],inner:[0,M,32768,0],top:[10013,60017,30019,50021]},
+    {root:[1,32768,M-1,M],outer:[M-1,32767,1,M],inner:[32767,32768,32769,M],top:[M-1,1,32768,0]},
+    {root:[M,0,32768,10001],outer:[0,M,0,M],inner:[32768,32768,32768,M],top:[M,0,M,M],hidden:true},
+  ];
+  let exercised=0;
+  for(const mode of modes)for(const level of ['inner','g'])for(const [outerMode,innerMode] of [['color-dodge','source-over'],['source-over','source-over'],['screen','hue']])for(const f of fixtures){
+    if(mode==='source-over'&&outerMode==='source-over')continue;
+    exercised++;
+    const doc=make(),masked=!f.opaque;
+    Object.assign(doc.groups[0],{blendMode:outerMode,opacity:masked?.5:1,...(masked?{mask:{enabled:true,invert:true,density:.5}}:{})});
+    doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:innerMode,visible:true,opacity:masked?.75:1,...(masked?{mask:{enabled:true,invert:true,density:.25}}:{})});
+    const top=layer('top',f.top,level,mode);
+    if(masked)Object.assign(top,{opacity:.75,mask:{enabled:true,invert:true,density:.25}});
+    if(f.hidden)top.visible=false;
+    doc.layers=[layer('root',f.root),layer('outer base',f.outer,'g'),layer('inner base',f.inner,'inner'),top];
+    const empty=[0,0,0,0],innerBase=over(empty,f.inner,1,'source-over'),outerBase=over(empty,f.outer,1,'source-over');
+    const coverage=f.hidden?0:masked?.75*191/255:1;
+    const child=level==='inner'?over(innerBase,f.top,coverage,mode):innerBase;
+    const parent=over(outerBase,child,masked?.75*191/255:1,innerMode);
+    const finished=level==='g'?over(parent,f.top,coverage,mode):parent;
+    const expected=over(over(empty,f.root,1,'source-over'),finished,masked?.5*128/255:1,outerMode);
+    const label=mode+'/'+level+'/'+outerMode+'/'+innerMode+' '+JSON.stringify(f);
+    const before=JSON.stringify(doc),out=await exporter.prepareDocument(doc);
+    assert.equal(out.composite,null,label);
+    assert.deepEqual([...out.compositePixelBuffer.data],expected,label);
+    const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask});
+    assert.deepEqual([...preview.data],expected,'preview '+label);
+    for(const encode of [encodePsd,encodePsb]){
+      const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+      const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/M;
+      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>alpha>0&&alpha<1?Math.round(v*alpha+M*(1-alpha)):v),expected[3]],label);
+      const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+      const g=parsed.groups.find(g=>g.name==='g'),h=parsed.groups.find(g=>g.name==='inner'),edited=parsed.layers.find(l=>l.name==='top');
+      assert.equal(h.parentKey,g.key);assert.equal(g.blendMode,outerMode);assert.equal(h.blendMode,innerMode);
+      assert.equal(edited.groupKey,level==='inner'?h.key:g.key);assert.equal(edited.blendMode,mode);assert.equal(edited.visible,!f.hidden);
+      assert.deepEqual([...edited.pixelBuffer.data],f.top,label);
+      if(masked){assert.equal(g.mask.pixels[3],128);assert.equal(h.mask.pixels[3],191);assert.equal(edited.mask.pixels[3],191);}
+    }
+    assert.equal(JSON.stringify(doc),before);
+  }
+  assert.equal(exercised,16*2*3*6-2*6);
 });
