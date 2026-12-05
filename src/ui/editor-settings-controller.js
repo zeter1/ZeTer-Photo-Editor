@@ -1,6 +1,7 @@
+import { getAvailableLocalStorage } from '../core/local-storage.js';
 import { createBackgroundModelSettings } from './background-model-settings-controller.js';
 
-export function createEditorSettingsController({dialog,engine,preferences,storage=globalThis.localStorage,setStatus=()=>{},onModelState=()=>{},backgroundEngine=null,onBackgroundModelState=()=>{},backgroundModelChoices=[]}={}) {
+export function createEditorSettingsController({dialog,engine,preferences,storage=getAvailableLocalStorage(),setStatus=()=>{},onModelState=()=>{},backgroundEngine=null,onBackgroundModelState=()=>{},backgroundModelChoices=[]}={}) {
   let installing=null,deleting=false,checking=true,mode='auto',brush=24;
   try{const saved=JSON.parse(storage.getItem('zeter-editor-settings-v1')||'{}');if(saved.processing==='cpu')mode='cpu';if(Number.isInteger(saved.brush)&&saved.brush>=1&&saved.brush<=160)brush=saved.brush;}catch{}
   const q=id=>dialog.querySelector('#'+id);

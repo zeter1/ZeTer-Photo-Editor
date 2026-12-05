@@ -1,23 +1,18 @@
 import * as filesystem from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
-/** Stage all generated files before replacing tracked artifacts; restore old files on publish failure. */
+// Adapted from PR #117. Single build writer; not crash-atomic across files.
+// Stage and back up every output before replacing any tracked artifact.
 export async function publishBuildArtifacts(artifacts, fs = filesystem) {
   const stages = [];
   const published = [];
-  let primaryError = null;
-  const retainedBackups = new Set();
+  const retained = new Set();
+  let primaryError;
   try {
     for (const { path, content } of artifacts) {
-      // A sibling temporary directory keeps rename() on the same filesystem as the target.
       const directory = await fs.mkdtemp(join(dirname(path), `.${basename(path)}-build-`));
-      const stage = {
-        path,
-        directory,
-        next: join(directory, 'next'),
-        previous: join(directory, 'previous'),
-        existed: false,
-      };
+      const stage = { path, directory, next: join(directory, 'next'),
+        previous: join(directory, 'previous'), existed: false };
       stages.push(stage);
       await fs.writeFile(stage.next, content, 'utf8');
       try {
@@ -40,21 +35,26 @@ export async function publishBuildArtifacts(artifacts, fs = filesystem) {
         else await fs.rm(stage.path, { force: true });
       } catch (rollbackError) {
         rollbackErrors.push(rollbackError);
-        retainedBackups.add(stage.directory);
+        retained.add(stage.directory);
       }
     }
     if (rollbackErrors.length) {
-      throw new AggregateError([error, ...rollbackErrors], `Не удалось восстановить артефакты; резервные копии сохранены в: ${[...retainedBackups].join(', ')}`);
-    }
-    throw error;
-  } finally {
-    for (const stage of stages) {
-      if (retainedBackups.has(stage.directory)) continue;
-      try {
-        await fs.rm(stage.directory, { recursive: true, force: true });
-      } catch (cleanupError) {
-        if (!primaryError) throw cleanupError;
-      }
+      primaryError = new AggregateError([error, ...rollbackErrors],
+        `Build rollback failed; retained staging directories: ${[...retained].join(', ')}`);
     }
   }
+  const cleanupErrors = [];
+  for (const stage of stages) {
+    if (retained.has(stage.directory)) continue;
+    try {
+      await fs.rm(stage.directory, { recursive: true, force: true });
+    } catch (error) {
+      cleanupErrors.push(new Error(`Build staging cleanup failed: ${stage.directory}`, { cause: error }));
+    }
+  }
+  if (cleanupErrors.length) {
+    throw new AggregateError(primaryError ? [primaryError, ...cleanupErrors] : cleanupErrors,
+      primaryError ? 'Build publication failed with cleanup errors' : 'Build published coherently; staging cleanup failed');
+  }
+  if (primaryError) throw primaryError;
 }

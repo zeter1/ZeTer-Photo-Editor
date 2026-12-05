@@ -61,4 +61,5 @@ test('the build script owns both bundle and version manifest generation', () => 
   assert.ok(buildScript.includes("{ path: resolve(root, 'src/app.bundle.js'), content: bundle }"));
   assert.ok(buildScript.includes("{ path: resolve(root, 'index.html'), content: stampedIndex }"));
   assert.ok(buildScript.includes("{ path: resolve(root, 'version.json'), content: versionManifest }"));
+  assert.match(buildScript, /workerArtifact,\s*\]\);/);
 });

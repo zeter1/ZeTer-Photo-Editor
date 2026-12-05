@@ -1,14 +1,16 @@
 import {
-  affineTransformMaxScale, frameBounds, clamp, layerLocalTransform,
-  multiplyAffineTransforms, normalizeAffineTransform,
+  canvasRgbaPixels, prepareNativeRasterMaskPixels, layerNeedsSemanticRasterWarning,
+  nativeHighDepthPsdSource, highDepthCompositeBackground, exactSeparableFolderModes,
+  nativeRgb16IsolatedGroup, buildNativeRgb16IsolatedComposite,
+} from '../core/native-rgb16-isolated.js';
+import {
+  frameBounds, clamp,
 } from '../core/geometry.js';
 import {
-  createRasterLayer, checkedCanvasSize, DEFAULT_LAYER_FILTERS,
-  sanitizeFilters, sanitizeColorManagement, isLayerVisible,
+  checkedCanvasSize, sanitizeColorManagement, isLayerVisible,
 } from '../core/state.js';
-import { applyMaskControlsAlpha, hexToRgb } from '../core/pixels.js';
 import {
-  createRgba8PixelBuffer, deserializePixelBufferSource,
+  createRgba8PixelBuffer,
   compositePixelBufferLayers, compositeCmykPixelBufferLayers,
   MAX_HIGH_DEPTH_COMPOSITE_BYTES,
 } from '../core/pixel-buffer.js';
@@ -39,14 +41,6 @@ export function createPsdExportController({
     return{x,y,width,height};
   }
   
-  function canvasRgbaPixels(canvas,label){
-    try{
-      return canvas.getContext('2d',{alpha:true,willReadFrequently:true}).getImageData(0,0,canvas.width,canvas.height).data;
-    }catch(error){
-      throw new Error(`${label}: не удалось прочитать пиксели (${error?.message||error})`);
-    }
-  }
-  
   async function renderPsdLayerPixels(layer,bounds){
     const canvas=createCanvas();canvas.width=bounds.width;canvas.height=bounds.height;
     const ctx=canvas.getContext('2d',{alpha:true,willReadFrequently:true});
@@ -61,71 +55,9 @@ export function createPsdExportController({
   }
   
   async function renderPsdMaskPixels(layer,bounds){
-    if(!layer.mask)return null;
-    const canvas=createCanvas();canvas.width=bounds.width;canvas.height=bounds.height;
-    const ctx=canvas.getContext('2d',{alpha:true,willReadFrequently:true});
-    let maskScale=1;
-    if(layer.mask.dataUrl){
-      const localWidth=Math.max(1,Number(layer.width)||1);
-      const localHeight=Math.max(1,Number(layer.height)||1);
-      const source=createCanvas();
-      source.width=Math.max(1,Math.ceil(localWidth));
-      source.height=Math.max(1,Math.ceil(localHeight));
-      checkedCanvasSize(source.width,source.height,`PSD mask source «${layer.name||'Без имени'}»`);
-      const sourceCtx=source.getContext('2d',{alpha:true,willReadFrequently:true});
-      const maskLayer=createRasterLayer({
-        name:`${layer.name||'Слой'} — mask`,
-        x:0,y:0,width:localWidth,height:localHeight,
-        scaleX:1,scaleY:1,rotation:0,
-        opacity:1,blendMode:'source-over',dataUrl:layer.mask.dataUrl,
-        filters:{...DEFAULT_LAYER_FILTERS},styles:null,mask:null,
-      });
-      await renderLayer(sourceCtx,maskLayer);
-      const relative=normalizeAffineTransform(layer.mask.transform);
-      const world=multiplyAffineTransforms(layerLocalTransform(layer),relative);
-      maskScale=affineTransformMaxScale(world);
-      ctx.setTransform(world.a,world.b,world.c,world.d,world.e-bounds.x,world.f-bounds.y);
-      ctx.drawImage(source,0,0,source.width,source.height,0,0,localWidth,localHeight);
-      ctx.setTransform(1,0,0,1,0,0);
-    }else{
-      ctx.fillStyle='#fff';
-      ctx.fillRect(0,0,canvas.width,canvas.height);
-    }
-    const pixels=canvasRgbaPixels(canvas,`PSD mask «${layer.name||'Без имени'}»`);
-    const alpha=new Uint8ClampedArray(bounds.width*bounds.height);
-    for(let index=0;index<alpha.length;index+=1)alpha[index]=pixels[index*4+3];
-    const controlled=applyMaskControlsAlpha(alpha,bounds.width,bounds.height,{
-      invert:Boolean(layer.mask.invert),
-      density:layer.mask.density??1,
-      feather:layer.mask.dataUrl?(Number(layer.mask.feather)||0)*maskScale:0,
-    });
-    for(let index=0;index<controlled.length;index+=1)pixels[index*4+3]=controlled[index];
-    return pixels;
+    return prepareNativeRasterMaskPixels(layer,bounds,{createCanvas,renderLayer});
   }
-  
-  function layerNeedsSemanticRasterWarning(layer){
-    if(layer.type!=='raster')return true;
-    if(layer.styles)return true;
-    const filters=sanitizeFilters(layer.filters);
-    return Object.keys(DEFAULT_LAYER_FILTERS).some(key=>Math.abs(Number(filters[key])-Number(DEFAULT_LAYER_FILTERS[key]))>1e-9)||
-      Math.abs(Number(layer.scaleX??1)-1)>1e-9||Math.abs(Number(layer.scaleY??1)-1)>1e-9||Math.abs(Number(layer.rotation)||0)>1e-9;
-  }
-  
-  function nativeHighDepthPsdSource(layer){
-    if(!layer?.highDepthSource||layer.type!=='raster'||layerNeedsSemanticRasterWarning(layer))return null;
-    if(!Number.isInteger(Number(layer.x))||!Number.isInteger(Number(layer.y)))return null;
-    try{
-      const buffer=deserializePixelBufferSource(layer.highDepthSource);
-      const supported=buffer.model==='cmyk'?[8,16,32].includes(buffer.bitsPerChannel):buffer.model==='rgb'&&[16,32].includes(buffer.bitsPerChannel);
-      if(!supported)return null;
-      if(buffer.width!==Math.trunc(Number(layer.width))||buffer.height!==Math.trunc(Number(layer.height)))return null;
-      return buffer;
-    }catch(error){
-      console.warn(`PSD/PSB native source «${layer.name||'Без имени'}» не прошёл export validation`,error);
-      return null;
-    }
-  }
-  
+
   function nativePsdBounds(layer,buffer){
     return{x:Math.trunc(Number(layer.x)||0),y:Math.trunc(Number(layer.y)||0),width:buffer.width,height:buffer.height};
   }
@@ -183,16 +115,6 @@ export function createPsdExportController({
     };
     visit(null);
     return{items:ordered,reason};
-  }
-  
-  function highDepthCompositeBackground(exportDoc){
-    if(!exportDoc.background||exportDoc.background==='transparent')return{background:null,reason:null};
-    try{
-      const [r,g,b]=hexToRgb(exportDoc.background);
-      return{background:{rgba:[r/255,g/255,b/255,1],colorSpace:'srgb'},reason:null};
-    }catch(error){
-      return{background:null,reason:'фон документа не является поддерживаемым RGB hex-цветом'};
-    }
   }
   
   function buildHighDepthComposite(exportDoc,planned,prepared,bitsPerChannel,hasAdjustmentLayers,warnings){
@@ -280,6 +202,28 @@ export function createPsdExportController({
   }
   
   async function preparePsdExport(exportDoc){
+    // Native RGB16 exact modes: flat non-separable rasters or a bounded isolated folder hierarchy.
+    // An explicit native supported separable folder must not silently use Canvas8 fallback.
+    const hasNativePrecision = exportDoc.layers.some(layer => layer.highDepthSource &&
+      (layer.highDepthSource.bitsPerChannel > 8 || layer.highDepthSource.model === 'cmyk'));
+    const nonSeparable = [...exportDoc.layers, ...(exportDoc.groups || [])].filter(entry =>
+      ['color','hue','saturation','luminosity'].includes(entry.blendMode));
+    const nativeExactBuffers=new Map();
+    const separableFolderRequested=(exportDoc.groups||[]).some(group=>exactSeparableFolderModes.includes(group.blendMode));
+    const requiresExactNative=hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested);
+    const isolatedRgb16Group=nativeRgb16IsolatedGroup(exportDoc);
+    const nativeExactRgb16 = (requiresExactNative || (hasNativePrecision && isolatedRgb16Group)) && (!(exportDoc.groups||[]).length || isolatedRgb16Group) &&
+      exportDoc.colorProfile?.kind!=='icc' && exportDoc.layers.every(layer=>{
+        if((layer.groupId && !isolatedRgb16Group?.ids.has(layer.groupId)) || layer.clipping || (layer.vectorMask?.enabled!==false && layer.vectorMask?.subpaths?.length)) return false;
+        const source=nativeHighDepthPsdSource(layer);
+        if(!(source?.model==='rgb' && source.bitsPerChannel===16 && String(source.colorSpace).toLowerCase()==='srgb'))return false;
+        nativeExactBuffers.set(layer,source);
+        return true;
+      });
+    const exactModeLabel=nonSeparable.length ? (nonSeparable[0].blendMode === 'luminosity' ? 'Luminosity' : nonSeparable[0].blendMode === 'saturation' ? 'Saturation' : nonSeparable[0].blendMode === 'hue' ? 'Hue' : 'Color') : 'RGB16 isolated group';
+    if (requiresExactNative && !nativeExactRgb16) {
+      throw new Error(exactModeLabel + ' blend: native high-depth/CMYK PSD/PSB export is not supported; save the editable ZPE project');
+    }
     const warnings=[];
     const psdSmartPlan=psdSmartObjectRoundTripPlan(exportDoc);
     const visibleAdjustmentLayers=exportDoc.layers.filter(layer=>layer.type==='adjustment'&&isLayerVisible(exportDoc,layer));
@@ -289,7 +233,7 @@ export function createPsdExportController({
     const hasAdjustmentLayers=visibleAdjustmentLayers.length>0;
     const sourceLayers=exportDoc.layers.filter(layer=>layer.type!=='adjustment'||(!needsAdjustmentRasterFallback&&adjustmentPlans.get(layer.id)?.eligible));
     const planned=sourceLayers.map(layer=>{
-      const nativePixelBuffer=nativeHighDepthPsdSource(layer);
+      const nativePixelBuffer=nativeExactRgb16?nativeExactBuffers.get(layer):nativeHighDepthPsdSource(layer);
       const nativeText=layer.psdText?psdTextNativePlan(layer):null;
       const nativeShape=layer.psdShape?psdShapeNativePlan(layer):null;
       const nativeAdjustment=layer.type==='adjustment'?adjustmentPlans.get(layer.id):null;
@@ -322,9 +266,9 @@ export function createPsdExportController({
         current=groupsById.get(current.parentGroupId);
       }
     }
-    const exportGroups=(exportDoc.groups||[])
+    const exportGroups=await Promise.all((exportDoc.groups||[])
       .filter(group=>sourceGroupIds.has(group.id))
-      .map(group=>({
+      .map(async group=>({
         key:group.id,
         parentKey:group.parentGroupId&&sourceGroupIds.has(group.parentGroupId)?group.parentGroupId:null,
         name:group.name||'Group',
@@ -332,7 +276,12 @@ export function createPsdExportController({
         collapsed:Boolean(group.collapsed),
         opacity:clamp(Number(group.opacity??1),0,1),
         blendMode:group.blendMode||'pass-through',
-      }));
+        ...(group.mask?{mask:{
+          pixels:await renderPsdMaskPixels({...group,type:'group'},{x:0,y:0,width:exportDoc.width,height:exportDoc.height}),
+          disabled:group.mask.enabled===false,
+          x:0,y:0,width:exportDoc.width,height:exportDoc.height,defaultColor:255,
+        }}:{}),
+      })));
     if(planned.some(item=>!(psdSmartPlan.eligible&&item.layer.psdSmartObject)&&!item.nativeText?.eligible&&!item.nativeShape?.eligible&&!item.nativeAdjustment?.eligible&&layerNeedsSemanticRasterWarning(item.layer)))warnings.push('Text/shape, transforms, filters и layer styles экспортированы как raster preview соответствующих слоёв');
     const nativeTextCount=planned.filter(item=>item.nativeText?.eligible).length;
     const fallbackText=planned.filter(item=>item.layer.psdText&&!item.nativeText?.eligible);
@@ -408,8 +357,11 @@ export function createPsdExportController({
     if(colorMode==='cmyk'){
       compositePixelBuffer=buildNativeCmykComposite(exportDoc,planned,prepared,bitsPerChannel,cmykEligibility);
     }else{
-      compositePixelBuffer=buildHighDepthComposite(exportDoc,planned,prepared,bitsPerChannel,hasAdjustmentLayers,warnings);
+      compositePixelBuffer=nativeExactRgb16&&isolatedRgb16Group
+        ?buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,isolatedRgb16Group,exportGroups)
+        :buildHighDepthComposite(exportDoc,planned,prepared,bitsPerChannel,hasAdjustmentLayers,warnings);
       if(!compositePixelBuffer){
+        if(nativeExactRgb16)throw new Error(exactModeLabel+' blend: native high-depth PSD/PSB composite unavailable; save the editable ZPE project');
         const compositeCanvas=createCanvas();
         await renderDocument(compositeCanvas,exportDoc,{checker:false});
         composite=canvasRgbaPixels(compositeCanvas,'PSD/PSB composite');
