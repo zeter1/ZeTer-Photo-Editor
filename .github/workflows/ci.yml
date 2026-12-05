@@ -89,6 +89,9 @@ jobs:
         env:
           ZPE_BROWSER_OPERATION_ARTIFACT_DIR: ${{ runner.temp }}/zpe-browser-operation-reports
 
+      - name: Blocked localStorage getter / startup / settings / File New (file://)
+        run: node tools/browser-blocked-storage-run.mjs
+
       - name: Bézier Alt+Shift real pointer / Undo / .zpe save and reopen (file://)
         run: npm run test:browser:pen-smooth
 

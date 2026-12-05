@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const sources = [
+  'src/core/local-storage.js',
   'src/core/geometry.js',
   'src/workspace/viewport-controller.js',
   'src/ui/tool-layout.js',

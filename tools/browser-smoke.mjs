@@ -499,6 +499,10 @@ async function runSmoke() {
       client.send('Runtime.enable'),
       client.send('Page.enable'),
     ]);
+    const blockedStorage = process.env.ZPE_BLOCKED_STORAGE_BROWSER_ONLY === '1';
+    if (blockedStorage) await client.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: "Object.defineProperty(window,'localStorage',{configurable:true,get(){throw new DOMException('Storage is disabled','SecurityError');}})",
+    });
     const navigation = await client.send('Page.navigate', { url: INDEX_URL });
     if (navigation.errorText) fail('Browser could not open the editor', `${navigation.errorText}: ${INDEX_URL}`);
 
@@ -517,6 +521,51 @@ async function runSmoke() {
       fail('Editor bootstrap failed', `${fatalText}\n${errors.join('\n')}\n\nBrowser stderr tail:\n${stderrState.text.slice(-3_000)}`);
     }
     assertNoBrowserErrors(errors, stderrState);
+
+    if (blockedStorage) {
+      const result = await evaluate(client, `(() => {
+        let blocked=false;
+        try { void window.localStorage; } catch(error) { blocked=error.name==='SecurityError'; }
+        document.querySelector('#editorSettingsBtn')?.click();
+        const dialog=document.querySelector('#editorSettings'), mode=document.querySelector('#processingMode');
+        const settingsOpen=dialog?.open===true;
+        const initialMode=mode?.value;
+        mode.value='cpu'; mode.dispatchEvent(new Event('change'));
+        const temporary=mode.value==='cpu' && document.querySelector('#settingsNotice')?.textContent.includes('Браузер не разрешил сохранить настройки');
+        document.querySelector('#settingsClose')?.click();
+        document.querySelector('#editorSettingsBtn')?.click();
+        const retained=dialog?.open===true && mode.value==='cpu';
+        document.querySelector('#settingsClose')?.click();
+        document.querySelector('.menu-button[data-menu="help"]')?.click();
+        [...document.querySelectorAll('#menuPopover .menu-item')].find(button=>button.querySelector('span')?.textContent==='Центр обучения')?.click();
+        const modal=document.querySelector('.learning-center-modal');
+        const learning=modal?.querySelectorAll('[data-learning-lesson-id]').length===10;
+        modal?.querySelector('[data-close]')?.click();
+        return {blocked,settingsOpen,initialMode,temporary,retained,learning,ready:document.documentElement.dataset.appReady,protocol:location.protocol};
+      })()`);
+      assert(result.blocked && result.settingsOpen && result.initialMode==='auto' && result.temporary &&
+        result.retained && result.learning && result.ready==='true' && result.protocol==='file:',
+        'Blocked localStorage getter must preserve usable file:// startup and settings', JSON.stringify(result));
+      const submitted = await evaluate(client, `(() => {
+        document.querySelector('.menu-button[data-menu="file"]')?.click();
+        const item=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.querySelector('span')?.textContent?.startsWith('Новый'));
+        if(!item||item.disabled)return false;
+        item.click();
+        const form=document.querySelector('.modal[aria-label="Новый документ"]');
+        if(!form)return false;
+        form.elements.namedItem('width').value='37';
+        form.elements.namedItem('height').value='29';
+        form.elements.namedItem('name').value='Storage control';
+        form.requestSubmit();
+        return true;
+      })()`);
+      assert(submitted,'Blocked localStorage must permit File New');
+      await waitFor('new document under blocked storage',()=>evaluate(client,
+        "document.querySelector('#editorCanvas').width===37 && document.querySelector('#editorCanvas').height===29 && document.querySelectorAll('#docTabs .doc-tab').length===1 && !document.querySelector('#modalRoot [role=dialog]')"));
+      assertNoBrowserErrors(errors, stderrState);
+      console.log('Blocked localStorage getter file:// startup, temporary settings, Learning Center, File New PASS:', JSON.stringify(result));
+      return;
+    }
 
     if (process.env.ZPE_PATHS_PANEL_LAYOUT_BROWSER_ONLY === '1') {
       await verifyPathsPanelLayout(client, { evaluate, assert, waitFor });
