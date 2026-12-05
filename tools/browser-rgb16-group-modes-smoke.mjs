@@ -14,16 +14,33 @@ export async function verifyRgb16GroupModesUi(client, ports) {
   await verifyGroupModesUi(client,ports,'nested-normal');
   await verifyGroupModesUi(client,ports,'nested-screen');
   await verifyGroupModesUi(client,ports,'nested-multiply');
+  await verifyGroupModesUi(client,ports,'nested-overlay');
+  await verifyGroupModesUi(client,ports,'nested-hard-light');
 }
 async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) {
-  const nested=['nested-normal','nested-screen','nested-multiply'].includes(separable);
+  const nestedContrast=['nested-overlay','nested-hard-light'].includes(separable);
+  const nested=nestedContrast||['nested-normal','nested-screen','nested-multiply'].includes(separable);
+  const innerMode=separable==='nested-overlay'?'hard-light':separable==='nested-hard-light'?'overlay':'source-over';
+  const outerContrast=separable==='nested-overlay'?'overlay':'hard-light';
+  const bottom=nestedContrast?[18000,45000,27000,65535]:[1000,2000,3000,65535];
+  const top=nestedContrast?[50000,10000,50001,65535]:[50000,10000,30000,65535];
+  const outer=nestedContrast?[10000,42000,33000,65535]:[10000,20000,30000,65535];
+  // Independent word-domain opaque reference, with a round at each group boundary.
+  const blend=(b,t,m)=>{
+    if(m==='source-over')return t;
+    const pivot=m==='overlay'?b:t;
+    return pivot<32768?2*b*t/65535:65535-2*(65535-b)*(65535-t)/65535;
+  };
+  const over=(b,t,m,opacity)=>b.slice(0,3).map((v,i)=>Math.round(v+opacity*(blend(v,t[i],m)-v))).concat(65535);
+  const contrastWords=(outerMode,outerOpacity=.5,childMode=innerMode,childOpacity=.75)=>
+    over(outer,over(bottom,top,childMode,childOpacity),outerMode,outerOpacity);
+  const display=words=>words.map(v=>Math.round(v/257));
   const normalOnly=separable==='normal-only'||separable==='nested-normal';
   const dodgeBurn=[['color-dodge',[102,85,166,255]],['color-burn',[20,39,59,255]]];
-  const modes=separable==='nested-multiply'?[['screen',[121,91,148,255]],['multiply',[34,45,85,255]]]:normalOnly?[['multiply',[34,45,85,255]],['source-over',[117,58,117,255]]]:separable==='dodge-burn'?dodgeBurn:separable==='burn-dodge'?[...dodgeBurn].reverse():separable==='remaining'?[['darken',[39,58,117,255]],['lighten',[117,78,117,255]],['difference',[97,58,58,255]],['exclusion',[106,85,122,255]],['soft-light',[55,59,114,255]]]:separable==='contrast'?[['overlay',[49,51,112,255]],['hard-light',[96,51,112,255]]]:separable?[['multiply',[34,45,85,255]],['screen',[121,91,148,255]]]:[['color',[105,46,105,255]],['hue',[80,60,99,255]],['saturation',[23,82,140,255]],['luminosity',[51,90,129,255]]];
+  const modes=nestedContrast?[[innerMode,display(contrastWords(innerMode))],[outerContrast,display(contrastWords(outerContrast))]]:separable==='nested-multiply'?[['screen',[121,91,148,255]],['multiply',[34,45,85,255]]]:normalOnly?[['multiply',[34,45,85,255]],['source-over',[117,58,117,255]]]:separable==='dodge-burn'?dodgeBurn:separable==='burn-dodge'?[...dodgeBurn].reverse():separable==='remaining'?[['darken',[39,58,117,255]],['lighten',[117,78,117,255]],['difference',[97,58,58,255]],['exclusion',[106,85,122,255]],['soft-light',[55,59,114,255]]]:separable==='contrast'?[['overlay',[49,51,112,255]],['hard-light',[96,51,112,255]]]:separable?[['multiply',[34,45,85,255]],['screen',[121,91,148,255]]]:[['color',[105,46,105,255]],['hue',[80,60,99,255]],['saturation',[23,82,140,255]],['luminosity',[51,90,129,255]]];
   const [previousMode,previousPreview]=modes.at(-2),[finalMode,finalPreview]=modes.at(-1);
   const run=fn=>evaluate(client,'('+fn.toString()+')()');
   const pixels=words=>createPixelBuffer({width:2,height:2,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(Array.from({length:4},()=>words).flat())});
-  const bottom=[1000,2000,3000,65535], top=[50000,10000,30000,65535], outer=[10000,20000,30000,65535];
   const fixture=encodePsd({width:2,height:2,bitsPerChannel:16,colorMode:3,
     groups:[{key:'g',name:'RGB16 group modes',blendMode:'source-over',opacity:128/255,visible:true},
       ...(nested?[{key:'h',parentKey:'g',name:'RGB16 inner folder',blendMode:'source-over',opacity:1,visible:true}]:[])],
@@ -42,14 +59,15 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
     const row=[...document.querySelectorAll('.layer-row')].find(x=>x.textContent.includes('RGB16 Group Modes top'));
     if(!row)return false;row.click();return true;
   });
-  const value=()=>evaluate(client,"[...document.querySelectorAll('.layer-group-name')].find(x=>x.textContent.includes('RGB16 group modes'))?.title || ''");
+  const value=(groupName='RGB16 group modes')=>evaluate(client,`[...document.querySelectorAll('.layer-group-name')].find(x=>x.textContent.includes(${JSON.stringify(groupName)}))?.title || ''`);
   const preview=async want=>{
     const actual=await evaluate(client,"Array.from(document.querySelector('#editorCanvas').getContext('2d').getImageData(0,0,1,1).data)");
     return actual?.length===4&&want.every((v,i)=>Math.abs(v-actual[i])<=2);
   };
-  await waitFor('RGB16 group Normal preview',async()=> (await value()).includes('source-over')&&await preview([117,58,117,255]),12000);
-  function setGroupMode(mode){
-    const row=[...document.querySelectorAll('.layer-group-row')].find(x=>x.textContent.includes('RGB16 group modes'));
+  const normalPreview=nestedContrast?display(over(outer,top,'source-over',128/255)):[117,58,117,255];
+  await waitFor('RGB16 group Normal preview',async()=> (await value()).includes('source-over')&&await preview(normalPreview),12000);
+  function setGroupMode(mode,groupName='RGB16 group modes',opacity=50){
+    const row=[...document.querySelectorAll('.layer-group-row')].find(x=>x.textContent.includes(groupName));
     if(!row)return false;
     row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:30,clientY:30}));
     const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('Параметры группы'));
@@ -57,7 +75,17 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
     const form=document.querySelector('.modal[aria-label="Параметры группы"]');
     const select=form?.elements?.blendMode;
     if(!select||![...select.options].some(o=>o.value===mode))return false;
-    select.value=mode;form.elements.opacity.value='50';form.requestSubmit();return true;
+    select.value=mode;form.elements.opacity.value=String(opacity);form.requestSubmit();return true;
+  }
+  if(nestedContrast){
+    const innerName='RGB16 inner folder';
+    const innerPreview=display(contrastWords('source-over',128/255));
+    assert(await evaluate(client,'('+setGroupMode.toString()+')('+JSON.stringify(innerMode)+','+JSON.stringify(innerName)+',75)'),'actual inner group Properties '+innerMode);
+    await waitFor('RGB16 inner group '+innerMode,async()=> (await value(innerName)).includes(innerMode)&&await preview(innerPreview),12000);
+    await evaluate(client,"document.querySelector('#undoBtn').click()");
+    await waitFor('RGB16 inner group Undo',async()=> (await value(innerName)).includes('source-over')&&await preview(normalPreview),12000);
+    await evaluate(client,"document.querySelector('#redoBtn').click()");
+    await waitFor('RGB16 inner group Redo',async()=> (await value(innerName)).includes(innerMode)&&await preview(innerPreview),12000);
   }
   for(const [mode,expected] of modes){
     assert(await evaluate(client,'('+setGroupMode.toString()+')('+JSON.stringify(mode)+')'),'actual group Properties '+mode);
@@ -93,7 +121,7 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
     const group=project.groups.find(g=>g.name==='RGB16 group modes');
     assert(group?.blendMode===finalMode&&Math.abs(group.opacity-.5)<1e-6,'saved native group opacity');
     assert(project.layers.filter(l=>l.groupId===group.id).length===(nested?1:2),'saved group membership');
-    if(nested){const inner=project.groups.find(g=>g.name==='RGB16 inner folder');assert(inner?.parentGroupId===group.id&&project.layers.find(l=>l.name==='RGB16 Group Modes top')?.groupId===inner.id,'saved nested hierarchy');}
+    if(nested){const inner=project.groups.find(g=>g.name==='RGB16 inner folder');assert(inner?.parentGroupId===group.id&&inner.blendMode===innerMode&&Math.abs(inner.opacity-(nestedContrast?.75:1))<1e-6&&project.layers.find(l=>l.name==='RGB16 Group Modes top')?.groupId===inner.id,'saved nested hierarchy, mode and opacity');}
     for(const [name,expected,blendMode] of [['RGB16 Group Modes top',top,'source-over'],['RGB16 Group Modes base',bottom,'source-over']]){
       const l=project.layers.find(x=>x.name===name);
       assert(l?.blendMode===blendMode&&l.highDepthSource?.bitsPerChannel===16,'saved '+name+' mode and depth');
@@ -107,7 +135,7 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
     }),'reopen saved .zpe');
     await waitFor('RGB16 reopened .zpe',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent==='Проект открыт'")&&await preview(finalPreview),16000);
     assert(await selectTop(),'select reopened top');
-    await waitFor('RGB16 reopened final mode',async()=>(await value()).includes(finalMode),12000);
+    await waitFor('RGB16 reopened final mode',async()=>(await value()).includes(finalMode)&&(!nestedContrast||(await value('RGB16 inner folder')).includes(innerMode)),12000);
     for(const [format,version] of [['psd',1],['psb',2]]){
       assert(await evaluate(client,`(() => {
         document.querySelector('#exportQuickBtn').click();
@@ -126,10 +154,10 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
       assert(parsed.version===version&&parsed.bitsPerChannel===16&&parsed.layers.length===3,format+' native layered structure');
       const parsedOuter=parsed.groups.find(g=>g.name==='RGB16 group modes');
       assert(parsedOuter?.blendMode===finalMode&&Math.abs(parsedOuter.opacity-128/255)<1e-9,format+' editable group mode and encoded opacity');
-      if(nested){const inner=parsed.groups.find(g=>g.name==='RGB16 inner folder');assert(inner?.parentKey===parsedOuter.key&&inner.blendMode==='source-over',format+' editable nested hierarchy');}
+      if(nested){const inner=parsed.groups.find(g=>g.name==='RGB16 inner folder');assert(inner?.parentKey===parsedOuter.key&&inner.blendMode===innerMode&&Math.abs(inner.opacity-(nestedContrast?191/255:1))<1e-9,format+' editable nested hierarchy, mode and opacity');}
       const words=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-34,34);
       // PSB is exported after PSD reimport: folder opacity is now the PSD byte 128/255.
-      const expected=[0,...(separable==='nested-multiply'?[...outer.slice(0,3).map((v,i)=>Math.round(v+(version===1?.5:128/255)*(v*top[i]/65535-v))),65535]:normalOnly?(version===1?[30000,15000,30000,65535]:[30078,14980,30000,65535]):separable==='dodge-burn'?(version===1?[5000,10000,15000,65535]:[4980,9961,14941,65535]):separable==='burn-dodge'?(version===1?[26093,21801,42664,65535]:[26156,21808,42713,65535]):separable==='remaining'?(version===1?[14053,15172,29313,65535]:[14069,15153,29310,65535]):separable==='contrast'?(version===1?[24603,13052,28733,65535]:[24660,13025,28728,65535]):separable?(version===1?[31185,23474,38133,65535]:[31268,23488,38165,65535]):(version===1?[13050,23050,33050,65535]:[13062,23062,33062,65535])).flatMap(v=>[v,v,v,v])];
+      const expected=[0,...(nestedContrast?contrastWords(finalMode,version===1?.5:128/255,innerMode,version===1?.75:191/255):separable==='nested-multiply'?[...outer.slice(0,3).map((v,i)=>Math.round(v+(version===1?.5:128/255)*(v*top[i]/65535-v))),65535]:normalOnly?(version===1?[30000,15000,30000,65535]:[30078,14980,30000,65535]):separable==='dodge-burn'?(version===1?[5000,10000,15000,65535]:[4980,9961,14941,65535]):separable==='burn-dodge'?(version===1?[26093,21801,42664,65535]:[26156,21808,42713,65535]):separable==='remaining'?(version===1?[14053,15172,29313,65535]:[14069,15153,29310,65535]):separable==='contrast'?(version===1?[24603,13052,28733,65535]:[24660,13025,28728,65535]):separable?(version===1?[31185,23474,38133,65535]:[31268,23488,38165,65535]):(version===1?[13050,23050,33050,65535]:[13062,23062,33062,65535])).flatMap(v=>[v,v,v,v])];
       assert(expected.every((v,i)=>words.getUint16(i*2,false)===v),format+' exact raw composite plane words');
       for(const [name,expectedWords,blend] of [['RGB16 Group Modes top',top,'source-over'],['RGB16 Group Modes base',bottom,'source-over']]){
         const layer=parsed.layers.find(l=>l.name===name);
@@ -142,7 +170,7 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
       })()`),format+' reimport native export');
       await waitFor(format+' native reimport preview',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent?.startsWith('PSD/PSB импортирован')")&&await preview(finalPreview),16000);
       assert(await selectTop(),format+' select reimported top');
-      await waitFor(format+' reimported editable final mode',async()=>(await value()).includes(finalMode),12000);
+      await waitFor(format+' reimported editable final mode',async()=>(await value()).includes(finalMode)&&(!nestedContrast||(await value('RGB16 inner folder')).includes(innerMode)),12000);
       console.log(format.toUpperCase()+' RGB16 '+(nested?'Nested '+finalMode:'Group Modes')+' exact merged and editable native words, UI import/export, History, ZPE PASS');
     }
   } finally {
