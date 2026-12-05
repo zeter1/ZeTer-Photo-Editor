@@ -6145,30 +6145,30 @@ function compositeBlendChannel(mode, backdrop, source) {
   return cs;
 }
 
-// Native non-separable blend in normalized encoded sRGB16.
-// Hue: SetLum(SetSat(Cs, Sat(Cb)), Lum(Cb)); Saturation swaps Cs/Cb in SetSat.
-// Color: SetLum(Cs, Lum(Cb)); Luminosity: SetLum(Cb, Lum(Cs)).
+// Native non-separable blend in encoded sRGB16 word space.
+// SetLum/SetSat/ClipColor are one luminance-preserving projection:
+// Y = (30R + 59G + 11B)/100; scale chroma around Y, limited by gamut.
+// Keep integer ratio products exact until the final division. In particular
+// exact opaque half words must round upward, not drift below .5 after
+// normalization to [0,1] and back. Products stay below 2^53 for Uint16.
 function compositeRgb16NonSeparable(mode, source, backdrop, out) {
-  const luminance = (r,g,b) => .3*r + .59*g + .11*b;
-  const l = luminance(...(mode==='luminosity'?source:backdrop));
-  if (mode==='hue' || mode==='saturation') {
-    const hueColor=mode==='hue'?source:backdrop;
+  const M=65535;
+  const lum100=c=>30*c[0]+59*c[1]+11*c[2];
+  const target=lum100(mode==='luminosity'?source:backdrop);
+  const hueColor=(mode==='luminosity'||mode==='saturation')?backdrop:source;
+  const center=lum100(hueColor);
+  let num=1,den=1;
+  if(mode==='hue'||mode==='saturation'){
     const saturationColor=mode==='hue'?backdrop:source;
-    const low=Math.min(...hueColor), span=Math.max(...hueColor)-low;
-    const saturation=Math.max(...saturationColor)-Math.min(...saturationColor);
-    // Scaling relative to the minimum is equivalent to SetSat, including ties.
-    for(let c=0;c<3;c++) out[c]=span>0?(hueColor[c]-low)*saturation/span:0;
-  } else {
-    for(let c=0;c<3;c++) out[c]=(mode==='luminosity'?backdrop:source)[c];
+    const span=Math.max(...hueColor)-Math.min(...hueColor);
+    num=span?Math.max(...saturationColor)-Math.min(...saturationColor):0;
+    den=span||1;
   }
-  const delta=l-luminance(...out);
-  for(let c=0;c<3;c++) out[c]+=delta;
-  const low=Math.min(...out), high=Math.max(...out);
-  if (low<0) for(let c=0;c<3;c++) out[c]=l+(out[c]-l)*l/(l-low);
-  if (high>1) {
-    const adjustedHigh=Math.max(...out);
-    if(adjustedHigh>1) for(let c=0;c<3;c++) out[c]=l+(out[c]-l)*(1-l)/(adjustedHigh-l);
-  }
+  for(let c=0;c<3;c++)out[c]=100*hueColor[c]-center;
+  const low=Math.min(...out),high=Math.max(...out);
+  if(low<0 && num*(-low)>target*den){num=target;den=-low;}
+  if(high>0 && num*high>(100*M-target)*den){num=100*M-target;den=high;}
+  for(let c=0;c<3;c++)out[c]=(target*den+out[c]*num)/(100*den);
   return out;
 }
 
@@ -6255,8 +6255,8 @@ function compositePixelBufferLayers(width, height, layers = [], {
 
         if(nativeNonSeparable){
           for(let c=0;c<3;c++){
-            sourceRgb[c]=compositeColorSample(source,sourceOffset+c,targetLinear);
-            backdropRgb[c]=normalizedSample(output,targetOffset+c);
+            sourceRgb[c]=source.data[sourceOffset+c];
+            backdropRgb[c]=output.data[targetOffset+c];
           }
           compositeRgb16NonSeparable(mode,sourceRgb,backdropRgb,blendRgb);
         }
@@ -6267,7 +6267,8 @@ function compositePixelBufferLayers(width, height, layers = [], {
           const premultiplied=
             sourceAlpha*((1-backdropAlpha)*sourceColor+backdropAlpha*blended)
             + backdropAlpha*(1-sourceAlpha)*backdropColor;
-          writeNormalizedSample(output,targetOffset+channel,premultiplied/outputAlpha);
+          if(nativeNonSeparable)output.data[targetOffset+channel]=Math.round(Math.max(0,Math.min(65535,premultiplied/outputAlpha)));
+          else writeNormalizedSample(output,targetOffset+channel,premultiplied/outputAlpha);
         }
         writeNormalizedSample(output,targetOffset+3,outputAlpha);
       }
@@ -17616,7 +17617,8 @@ function highDepthCompositeBackground(exportDoc){
   }
 }
 const exactSeparableFolderModes = ['multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'];
-// Bounded topology: one root isolated folder, or exactly two nested Normal or separable blend folders.
+const exactNonSeparableFolderModes=['color','hue','saturation','luminosity'];
+// Bounded topology: one root isolated folder, or exactly two nested exact blend folders.
 // Every subtree must occupy a contiguous interval in bottom-to-top layer order.
 function nativeRgb16IsolatedGroup(exportDoc){
   const groups=exportDoc.groups||[];
@@ -17624,12 +17626,11 @@ function nativeRgb16IsolatedGroup(exportDoc){
   const roots=groups.filter(group=>!group.parentGroupId);
   if(roots.length!==1)return null;
   const root=roots[0], child=groups.length===2?groups.find(group=>group!==root):null;
-  const modes=['source-over',...exactSeparableFolderModes,'color','hue','saturation','luminosity'];
+  const modes=['source-over',...exactSeparableFolderModes,...exactNonSeparableFolderModes];
   if(groups.some(group=>!group.id||!modes.includes(group.blendMode)||group.clipping||
     (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
-  // Two levels allow Normal and all exact separable modes on folders, and only Normal on raster layers.
+  // Two levels allow exact folder modes, and only Normal on raster layers.
   if(child&&(child.id===root.id||child.parentGroupId!==root.id||
-    groups.some(group=>!['source-over',...exactSeparableFolderModes].includes(group.blendMode))||
     exportDoc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over')))return null;
   const ids=new Set(groups.map(group=>group.id));
   if(exportDoc.layers.some(layer=>(layer.groupId&&!ids.has(layer.groupId))||!modes.includes(layer.blendMode||'source-over')))return null;
@@ -17684,12 +17685,12 @@ function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,plan,expor
 
 const NATIVE_RGB16_GROUP_PREVIEW_BYTES=32*1024*1024;
 
-// Only the bounded two-level native RGB16 Dodge/Burn display path uses
+// Only the bounded two-level native RGB16 Dodge/Burn and non-separable display path uses
 // the typed composite. Preserve existing HDR/exposure/filter/paint previews.
 async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareMask}={}){
   if(rasterOverrides?.size || doc.colorProfile?.kind==='icc')return null;
   const groups=doc.groups||[];
-  if(groups.length!==2||!groups.some(group=>['color-dodge','color-burn'].includes(group.blendMode)))return null;
+  if(groups.length!==2||!groups.some(group=>['color-dodge','color-burn',...exactNonSeparableFolderModes].includes(group.blendMode)))return null;
   const plan=nativeRgb16IsolatedGroup(doc);
   if(!plan?.child || highDepthCompositeBackground(doc).reason)return null;
   const pixels=doc.width*doc.height;
@@ -17713,13 +17714,28 @@ async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareM
       String(nativePixelBuffer.colorSpace).toLowerCase()!=='srgb')return null;
     planned.push({layer,nativePixelBuffer,bounds:{x:Number(layer.x),y:Number(layer.y),width:nativePixelBuffer.width,height:nativePixelBuffer.height}});
   }
-  const mask=async(layer,bounds)=>layer.mask&&layer.mask.enabled!==false
-    ?{pixels:await prepareMask(layer,bounds),disabled:false}:null;
+  const active=item=>item.visible!==false&&Number(item.opacity??1)>0;
+  const groupActive=group=>active(group)&&(group!==plan.child||active(plan.root));
+  const mask=async(layer,bounds,visible)=>{
+    if(!visible||!layer.mask||layer.mask.enabled===false)return null;
+    const pixels=await prepareMask(layer,bounds);
+    if(!(pixels instanceof Uint8ClampedArray||pixels instanceof Uint8Array)||pixels.length!==bounds.width*bounds.height*4)return false;
+    return {pixels,disabled:false};
+  };
   const prepared=[];
-  for(const item of planned)prepared.push({mask:await mask(item.layer,item.bounds)});
+  for(const item of planned){
+    const group=item.layer.groupId?groups.find(g=>g.id===item.layer.groupId):null;
+    const pixels=await mask(item.layer,item.bounds,active(item.layer)&&(!group||groupActive(group)));
+    if(pixels===false)return null;
+    prepared.push({mask:pixels});
+  }
   const exportGroups=[];
-  for(const group of groups)exportGroups.push({key:group.id,visible:group.visible!==false,opacity:clamp(Number(group.opacity??1),0,1),
-    blendMode:group.blendMode,mask:await mask({...group,type:'group'},{x:0,y:0,width:doc.width,height:doc.height})});
+  for(const group of groups){
+    const pixels=await mask({...group,type:'group'},{x:0,y:0,width:doc.width,height:doc.height},groupActive(group));
+    if(pixels===false)return null;
+    exportGroups.push({key:group.id,visible:group.visible!==false,opacity:clamp(Number(group.opacity??1),0,1),
+      blendMode:group.blendMode,mask:pixels});
+  }
   return buildNativeRgb16IsolatedComposite(doc,planned,prepared,plan,exportGroups);
 }
 
@@ -18494,7 +18510,8 @@ async function renderDocument(canvas, doc, { checker = false, rasterOverrides = 
     contentCtx.save(); contentCtx.fillStyle = doc.background; contentCtx.fillRect(0, 0, doc.width, doc.height); contentCtx.restore();
   }
   const nativePreview=await prepareNativeRgb16GroupPreview(doc,{rasterOverrides,prepareMask:async(layer,bounds)=>{
-    if(layer.mask?.dataUrl && !await getImage(layer.mask.dataUrl))throw new Error('Native RGB16 preview mask unavailable');
+    // Damaged visible masks cannot enter the exact preview; retain the normal renderer fallback.
+    if(layer.mask?.dataUrl && !await getImage(layer.mask.dataUrl))return null;
     return prepareNativeRasterMaskPixels(layer,bounds,{createCanvas:()=>document.createElement('canvas'),renderLayer});
   }});
   if(nativePreview){

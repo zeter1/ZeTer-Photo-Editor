@@ -437,30 +437,30 @@ function compositeBlendChannel(mode, backdrop, source) {
   return cs;
 }
 
-// Native non-separable blend in normalized encoded sRGB16.
-// Hue: SetLum(SetSat(Cs, Sat(Cb)), Lum(Cb)); Saturation swaps Cs/Cb in SetSat.
-// Color: SetLum(Cs, Lum(Cb)); Luminosity: SetLum(Cb, Lum(Cs)).
+// Native non-separable blend in encoded sRGB16 word space.
+// SetLum/SetSat/ClipColor are one luminance-preserving projection:
+// Y = (30R + 59G + 11B)/100; scale chroma around Y, limited by gamut.
+// Keep integer ratio products exact until the final division. In particular
+// exact opaque half words must round upward, not drift below .5 after
+// normalization to [0,1] and back. Products stay below 2^53 for Uint16.
 function compositeRgb16NonSeparable(mode, source, backdrop, out) {
-  const luminance = (r,g,b) => .3*r + .59*g + .11*b;
-  const l = luminance(...(mode==='luminosity'?source:backdrop));
-  if (mode==='hue' || mode==='saturation') {
-    const hueColor=mode==='hue'?source:backdrop;
+  const M=65535;
+  const lum100=c=>30*c[0]+59*c[1]+11*c[2];
+  const target=lum100(mode==='luminosity'?source:backdrop);
+  const hueColor=(mode==='luminosity'||mode==='saturation')?backdrop:source;
+  const center=lum100(hueColor);
+  let num=1,den=1;
+  if(mode==='hue'||mode==='saturation'){
     const saturationColor=mode==='hue'?backdrop:source;
-    const low=Math.min(...hueColor), span=Math.max(...hueColor)-low;
-    const saturation=Math.max(...saturationColor)-Math.min(...saturationColor);
-    // Scaling relative to the minimum is equivalent to SetSat, including ties.
-    for(let c=0;c<3;c++) out[c]=span>0?(hueColor[c]-low)*saturation/span:0;
-  } else {
-    for(let c=0;c<3;c++) out[c]=(mode==='luminosity'?backdrop:source)[c];
+    const span=Math.max(...hueColor)-Math.min(...hueColor);
+    num=span?Math.max(...saturationColor)-Math.min(...saturationColor):0;
+    den=span||1;
   }
-  const delta=l-luminance(...out);
-  for(let c=0;c<3;c++) out[c]+=delta;
-  const low=Math.min(...out), high=Math.max(...out);
-  if (low<0) for(let c=0;c<3;c++) out[c]=l+(out[c]-l)*l/(l-low);
-  if (high>1) {
-    const adjustedHigh=Math.max(...out);
-    if(adjustedHigh>1) for(let c=0;c<3;c++) out[c]=l+(out[c]-l)*(1-l)/(adjustedHigh-l);
-  }
+  for(let c=0;c<3;c++)out[c]=100*hueColor[c]-center;
+  const low=Math.min(...out),high=Math.max(...out);
+  if(low<0 && num*(-low)>target*den){num=target;den=-low;}
+  if(high>0 && num*high>(100*M-target)*den){num=100*M-target;den=high;}
+  for(let c=0;c<3;c++)out[c]=(target*den+out[c]*num)/(100*den);
   return out;
 }
 
@@ -548,8 +548,8 @@ export function compositePixelBufferLayers(width, height, layers = [], {
 
         if(nativeNonSeparable){
           for(let c=0;c<3;c++){
-            sourceRgb[c]=compositeColorSample(source,sourceOffset+c,targetLinear);
-            backdropRgb[c]=normalizedSample(output,targetOffset+c);
+            sourceRgb[c]=source.data[sourceOffset+c];
+            backdropRgb[c]=output.data[targetOffset+c];
           }
           compositeRgb16NonSeparable(mode,sourceRgb,backdropRgb,blendRgb);
         }
@@ -560,7 +560,8 @@ export function compositePixelBufferLayers(width, height, layers = [], {
           const premultiplied=
             sourceAlpha*((1-backdropAlpha)*sourceColor+backdropAlpha*blended)
             + backdropAlpha*(1-sourceAlpha)*backdropColor;
-          writeNormalizedSample(output,targetOffset+channel,premultiplied/outputAlpha);
+          if(nativeNonSeparable)output.data[targetOffset+channel]=Math.round(Math.max(0,Math.min(65535,premultiplied/outputAlpha)));
+          else writeNormalizedSample(output,targetOffset+channel,premultiplied/outputAlpha);
         }
         writeNormalizedSample(output,targetOffset+3,outputAlpha);
       }
