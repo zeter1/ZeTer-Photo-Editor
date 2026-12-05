@@ -20,15 +20,18 @@ export async function verifyRgb16GroupModesUi(client, ports) {
   await verifyGroupModesUi(client,ports,'nested-lighten');
   await verifyGroupModesUi(client,ports,'nested-difference');
   await verifyGroupModesUi(client,ports,'nested-exclusion');
+  await verifyGroupModesUi(client,ports,'nested-soft-light');
+  await verifyGroupModesUi(client,ports,'nested-inner-soft-light');
 }
 async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) {
-  const nestedContrast=['nested-overlay','nested-hard-light','nested-darken','nested-lighten','nested-difference','nested-exclusion'].includes(separable);
+  const nestedContrast=['nested-overlay','nested-hard-light','nested-darken','nested-lighten','nested-difference','nested-exclusion','nested-soft-light','nested-inner-soft-light'].includes(separable);
   const nested=nestedContrast||['nested-normal','nested-screen','nested-multiply'].includes(separable);
-  const innerMode=separable==='nested-overlay'?'hard-light':separable==='nested-hard-light'?'overlay':separable==='nested-darken'?'lighten':separable==='nested-lighten'?'darken':separable==='nested-difference'?'exclusion':separable==='nested-exclusion'?'difference':'source-over';
-  const outerContrast=separable==='nested-overlay'?'overlay':separable==='nested-darken'?'darken':separable==='nested-lighten'?'lighten':separable==='nested-difference'?'difference':separable==='nested-exclusion'?'exclusion':'hard-light';
-  const bottom=nestedContrast?[18000,45000,27000,65535]:[1000,2000,3000,65535];
-  const top=nestedContrast?[50000,10000,50001,65535]:[50000,10000,30000,65535];
-  const outer=nestedContrast?[10000,42000,33000,65535]:[10000,20000,30000,65535];
+  const innerMode=separable==='nested-overlay'?'hard-light':separable==='nested-hard-light'?'overlay':separable==='nested-darken'?'lighten':separable==='nested-lighten'?'darken':separable==='nested-difference'?'exclusion':separable==='nested-exclusion'?'difference':separable==='nested-soft-light'?'overlay':separable==='nested-inner-soft-light'?'soft-light':'source-over';
+  const outerContrast=separable==='nested-overlay'?'overlay':separable==='nested-darken'?'darken':separable==='nested-lighten'?'lighten':separable==='nested-difference'?'difference':separable==='nested-exclusion'?'exclusion':separable==='nested-soft-light'?'soft-light':separable==='nested-inner-soft-light'?'overlay':'hard-light';
+  const soft=separable==='nested-soft-light'||separable==='nested-inner-soft-light';
+  const bottom=soft?[16383,16384,16385,65535]:nestedContrast?[18000,45000,27000,65535]:[1000,2000,3000,65535];
+  const top=soft?[65534,32767,32769,65535]:nestedContrast?[50000,10000,50001,65535]:[50000,10000,30000,65535];
+  const outer=soft?[16385,32768,65534,65535]:nestedContrast?[10000,42000,33000,65535]:[10000,20000,30000,65535];
   // Independent word-domain opaque reference, with a round at each group boundary.
   const blend=(b,t,m)=>{
     if(m==='source-over')return t;
@@ -36,6 +39,12 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
     if(m==='lighten')return Math.max(b,t);
     if(m==='difference')return Math.abs(b-t);
     if(m==='exclusion')return b+t-2*b*t/65535;
+    if(m==='soft-light'){
+      const M=65535;
+      if(2*t<=M)return b*b/M+2*t*b*(M-b)/(M*M);
+      const D=4*b<=M?16*b**3/(M*M)-12*b*b/M+4*b:Math.sqrt(b*M);
+      return b+(2*t/M-1)*(D-b);
+    }
     const pivot=m==='overlay'?b:t;
     return pivot<32768?2*b*t/65535:65535-2*(65535-b)*(65535-t)/65535;
   };

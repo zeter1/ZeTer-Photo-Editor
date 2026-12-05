@@ -1,4 +1,8 @@
-## 1.47.54 — текущая версия: вложенные RGB16 Difference и Exclusion (2026-12-05)
+## 1.47.55 — текущая версия: вложенные RGB16 Soft Light (2026-12-05)
+
+- Добавлено: Soft Light на обоих уровнях изолированных RGB16-групп PSD/PSB, с нативной точностью, масками, opacity и редактируемой иерархией. Остальные ограничения сохранены.
+
+## 1.47.54 — предыдущая версия: вложенные RGB16 Difference и Exclusion (2026-12-05)
 
 - Добавлено: PSD/PSB RGB16 Difference/Exclusion на обоих уровнях изолированных групп; native merged composite, editable hierarchy, alpha, opacity, masks. Без расширения остальных ограничений.
 
