@@ -9,6 +9,7 @@ import {
 import { applyAdjustmentPixels, compositeAdjustmentPixels, compositeClippedAdjustmentPixels, compositeClippedRasterPixels, compositeClippingStackPixels } from './adjustments.js';
 import { applyMaskControlsAlpha } from './pixels.js';
 import { normalizeAffineTransform } from './geometry.js';
+import { prepareNativeRgb16GroupPreview, prepareNativeRasterMaskPixels } from './native-rgb16-isolated.js';
 
 const imageCache = new Map();
 const IMAGE_CACHE_LIMIT = 24;
@@ -782,7 +783,15 @@ export async function renderDocument(canvas, doc, { checker = false, rasterOverr
   if (doc.background && doc.background !== 'transparent') {
     contentCtx.save(); contentCtx.fillStyle = doc.background; contentCtx.fillRect(0, 0, doc.width, doc.height); contentCtx.restore();
   }
-  await renderGroupHierarchy(contentCanvas, contentCtx, doc, rasterOverrides);
+  const nativePreview=await prepareNativeRgb16GroupPreview(doc,{rasterOverrides,prepareMask:async(layer,bounds)=>{
+    if(layer.mask?.dataUrl && !await getImage(layer.mask.dataUrl))throw new Error('Native RGB16 preview mask unavailable');
+    return prepareNativeRasterMaskPixels(layer,bounds,{createCanvas:()=>document.createElement('canvas'),renderLayer});
+  }});
+  if(nativePreview){
+    const image=contentCtx.createImageData(doc.width,doc.height);
+    image.data.set(pixelBufferToToneMappedRgba8Preview(nativePreview));
+    contentCtx.putImageData(image,0,0);
+  }else await renderGroupHierarchy(contentCanvas, contentCtx, doc, rasterOverrides);
 
   if(needsCheckerBackdrop){
     ctx.clearRect(0,0,doc.width,doc.height);

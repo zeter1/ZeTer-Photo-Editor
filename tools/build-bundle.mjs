@@ -52,6 +52,7 @@ const sources = [
   'src/workspace/recovery-controller.js',
   'src/core/color.js',
   'src/core/pixel-worker.js',
+  'src/core/native-rgb16-isolated.js',
   'src/core/render.js',
   'src/painting/tiled-inpaint-dispatch.js',
   'src/painting/controller.js',

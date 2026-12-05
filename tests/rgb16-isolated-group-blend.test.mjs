@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPixelBuffer, serializePixelBufferSource, compositePixelBufferLayers } from '../src/core/pixel-buffer.js';
+import { prepareNativeRgb16GroupPreview, prepareNativeRasterMaskPixels } from '../src/core/native-rgb16-isolated.js';
 import { createPsdExportController } from '../src/document/psd-export-controller.js';
 import { encodePsd, encodePsb, decodePsd } from '../src/formats/psd.js';
 
@@ -503,6 +504,13 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
     const before=JSON.stringify(doc),out=await maskController.prepareDocument(doc);
     assert.equal(out.composite,null);
     assert.deepEqual([...out.compositePixelBuffer.data],expected,outerMode+'/'+innerMode);
+    if([outerMode,innerMode].some(mode=>mode==='color-dodge'||mode==='color-burn')){
+      const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:(layer,bounds)=>prepareNativeRasterMaskPixels(layer,bounds,{
+        createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
+        renderLayer(){throw Error('unexpected rasterization');}
+      })});
+      assert.deepEqual([...preview.data],expected,'preview '+outerMode+'/'+innerMode);
+    }
     for(const encode of [encodePsd,encodePsb]){
       const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
       const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/65535;
@@ -518,7 +526,7 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
 });
 
 test('two-level RGB16 rejects modes and geometry outside its bounded contract',async()=>{
-  for(const change of [d=>d.layers[2].blendMode='soft-light',d=>d.groups[0].blendMode='color-dodge',d=>d.groups[1].blendMode='color-burn',d=>d.groups[0].blendMode='color',d=>d.groups[1].blendMode='pass-through',
+  for(const change of [d=>d.layers[2].blendMode='soft-light',d=>d.layers[2].blendMode='color-dodge',d=>d.layers[2].blendMode='color-burn',d=>d.groups[0].blendMode='color',d=>d.groups[1].blendMode='pass-through',
     d=>d.layers[2].blendMode='multiply',d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
     d=>d.groups[1].parentGroupId=null,d=>d.colorProfile={kind:'icc'}]){
     const doc=make();doc.groups[0].blendMode='multiply';
@@ -546,6 +554,10 @@ test('two-level RGB16 Soft Light covers both piecewise pivots and preserves edit
   await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light'],['soft-light']);
 });
 
+test('two-level RGB16 Color Dodge/Burn preserve endpoint priority and native words at both isolated boundaries',async()=>{
+  await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'],['color-dodge','color-burn']);
+});
+
 async function verifyNestedRgb16ModePairs(modes,requiredModes){
   const contrast=['overlay','hard-light'];
   const fixtures=[
@@ -564,7 +576,15 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     [[16383,16384,16385,65535],[32767,32768,32769,65535],[32767,32768,32769,65535]],
     [[0,1,65535,0],[16383,16384,16385,32768],[65535,65534,32769,32767]]
   );
-  // Independent word-domain reference: pivot, extrema, difference, exclusion and Soft Light.
+  if(requiredModes.includes('color-dodge'))fixtures.push(
+    [[0,65535,1,65535],[0,65535,1,65535],[65535,0,65534,65535],true],
+    [[65535,0,65534,65535],[65535,0,65534,65535],[0,65535,1,65535],true],
+    [[0,65535,32768,65535],[0,65535,32768,65535],[0,65535,32767,65535],true],
+    [[1,65534,32767,65535],[1,65534,32767,65535],[65534,1,32768,65535],true],
+    [[1,32768,65534,65535],[65534,32767,1,65535],[1,32768,65534,65535],true],
+    [[0,65535,1,32768],[65535,0,65534,32767],[0,65535,65534,50021]]
+  );
+  // Independent word-domain reference: pivot, extrema, difference, exclusion, Soft Light and Dodge/Burn.
   const blend=(b,s,m)=>{
     if(m==='multiply')return b*s/65535;
     if(m==='screen')return b+s-b*s/65535;
@@ -577,6 +597,14 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
       if(2*s<=M)return b*b/M+2*s*b*(M-b)/(M*M);
       const D=4*b<=M?16*b**3/(M*M)-12*b*b/M+4*b:Math.sqrt(b*M);
       return b+(2*s/M-1)*(D-b);
+    }
+    if(m==='color-dodge'){
+      const M=65535;
+      return b===0?0:s===M?M:Math.min(M,b*M/(M-s));
+    }
+    if(m==='color-burn'){
+      const M=65535;
+      return b===M?M:s===0?0:Math.max(0,M-(M-b)*M/s);
     }
     if(contrast.includes(m)){
       const pivot=m==='overlay'?b:s;
@@ -593,16 +621,23 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
     renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
   }});
-  for(const [root,base,source] of fixtures)for(const outerMode of modes)for(const innerMode of modes){
+  for(const [root,base,source,opaque] of fixtures)for(const outerMode of modes)for(const innerMode of modes){
     if(!requiredModes.includes(outerMode)&&!requiredModes.includes(innerMode))continue;
     const doc=make();
-    Object.assign(doc.groups[0],{blendMode:outerMode,opacity:.5,mask:{enabled:true,invert:true,density:.5}});
-    doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:innerMode,visible:true,opacity:.75,mask:{enabled:true,invert:true,density:.25}});
+    Object.assign(doc.groups[0],{blendMode:outerMode,opacity:opaque?1:.5,...(opaque?{}:{mask:{enabled:true,invert:true,density:.5}})});
+    doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:innerMode,visible:true,opacity:opaque?1:.75,...(opaque?{}:{mask:{enabled:true,invert:true,density:.25}})});
     doc.layers=[layer('root',root),layer('outer base',base,'g'),layer('inner top',source,'inner')];
-    const expected=over(root,over(base,source,.75*191/255,innerMode),.5*128/255,outerMode);
+    const expected=over(root,over(base,source,opaque?1:.75*191/255,innerMode),opaque?1:.5*128/255,outerMode);
     const before=JSON.stringify(doc),out=await maskController.prepareDocument(doc);
     assert.equal(out.composite,null);assert.equal(out.bitsPerChannel,16);
     assert.deepEqual([...out.compositePixelBuffer.data],expected,outerMode+'/'+innerMode);
+    if([outerMode,innerMode].some(mode=>mode==='color-dodge'||mode==='color-burn')){
+      const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:(layer,bounds)=>prepareNativeRasterMaskPixels(layer,bounds,{
+        createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
+        renderLayer(){throw Error('unexpected rasterization');}
+      })});
+      assert.deepEqual([...preview.data],expected,'preview '+outerMode+'/'+innerMode);
+    }
     for(const encode of [encodePsd,encodePsb]){
       const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
       const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/65535;
@@ -610,10 +645,53 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
       const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
       const g=parsed.groups.find(g=>g.name==='g'),h=parsed.groups.find(g=>g.name==='inner');
       assert.equal(g.blendMode,outerMode);assert.equal(h.blendMode,innerMode);assert.equal(h.parentKey,g.key);
-      assert.equal(g.mask.pixels[3],128);assert.equal(h.mask.pixels[3],191);
+      if(!opaque){assert.equal(g.mask.pixels[3],128);assert.equal(h.mask.pixels[3],191);}else{assert.equal(g.opacity,1);assert.equal(h.opacity,1);}
       assert.deepEqual([...parsed.layers.find(l=>l.name==='outer base').pixelBuffer.data],base);
       assert.deepEqual([...parsed.layers.find(l=>l.name==='inner top').pixelBuffer.data],source);
     }
     assert.equal(JSON.stringify(doc),before);
   }
 }
+
+test('native Dodge/Burn display path keeps unsupported preview states on the existing renderer and validates budget before masks',async()=>{
+  const nested=()=>{
+    const doc=make();
+    Object.assign(doc.groups[0],{blendMode:'color-dodge',opacity:1});
+    doc.groups.push({id:'inner',parentGroupId:'g',blendMode:'color-burn',visible:true,opacity:1});
+    doc.layers=[layer('root',[0,65535,18001,65535]),layer('base',[1,65534,32768,65535],'g'),layer('top',[65534,1,32767,65535],'inner')];
+    return doc;
+  };
+  const maskPort=()=>{throw Error('unexpected mask preparation');};
+  const variants=[
+    d=>d.groups[1].parentGroupId=null,
+    d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over'}),
+    d=>d.groups[1].blendMode='color',
+    d=>d.groups[1].blendMode='pass-through',
+    d=>d.layers[2].blendMode='multiply',
+    d=>d.layers[2].clipping=true,
+    d=>d.layers[2].scaleX=2,
+    d=>d.layers[2].x=.5,
+    d=>d.layers[2].highDepthPreview={displayExposure:1},
+    d=>d.layers[2].highDepthPreview={toneMap:'reinhard'},
+    d=>d.colorProfile={kind:'icc'},
+    d=>d.layers[2].highDepthSource.rawBytes=0,
+    d=>{d.width=2000;d.height=2000;},
+  ];
+  for(const change of variants){
+    const doc=nested();doc.groups[0].mask={enabled:true,invert:true};change(doc);
+    const before=JSON.stringify(doc);
+    assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask:maskPort}),null);
+    assert.equal(JSON.stringify(doc),before);
+  }
+  const doc=nested();
+  doc.groups[0].mask={enabled:false,invert:true};
+  const before=JSON.stringify(doc);
+  assert.equal(await prepareNativeRgb16GroupPreview(doc,{rasterOverrides:new Map([['top',{}]]),prepareMask:maskPort}),null);
+  const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:maskPort});
+  const out=await createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
+    createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
+    renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
+  }}).prepareDocument(doc);
+  assert.deepEqual([...preview.data],[...out.compositePixelBuffer.data]);
+  assert.equal(JSON.stringify(doc),before);
+});

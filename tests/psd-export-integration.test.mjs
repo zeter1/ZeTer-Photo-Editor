@@ -7,6 +7,7 @@ const textEditController=await readFile(new URL('../src/ui/text-edit-controller.
 const smartObjectController=await readFile(new URL('../src/document/smart-object-controller.js',import.meta.url),'utf8');
 const psdSmartObjectResource=await readFile(new URL('../src/document/psd-smart-object-resource.js',import.meta.url),'utf8');
 const psdExportController=await readFile(new URL('../src/document/psd-export-controller.js',import.meta.url),'utf8');
+const nativeGroup=await readFile(new URL('../src/core/native-rgb16-isolated.js',import.meta.url),'utf8');
 const documentExportController=await readFile(new URL('../src/document/export-controller.js',import.meta.url),'utf8');
 const psdNativeMetadataPlans=await readFile(new URL('../src/document/psd-native-metadata-plans.js',import.meta.url),'utf8');
 const psdImportController=await readFile(new URL('../src/document/psd-import-controller.js',import.meta.url),'utf8');
@@ -157,7 +158,14 @@ test('PSD/PSB Stage 12e routes native 16/32-bit PixelBuffers into Lr16/Lr32 writ
   assert.match(adapter,/version === PSB_VERSION \? '8B64' : '8BIM'/);
   assert.match(adapter,/out\.u16\(mode===PSD_COLOR_MODE_CMYK\?5:4\)\.u32\(documentHeight\)\.u32\(documentWidth\)\.u16\(depth\)\.u16\(mode\)/);
   assert.match(adapter,/compositePixelBuffer = null, bitsPerChannel = 8/);
-  assert.match(psdExportController,/function nativeHighDepthPsdSource\(/);
+  assert.match(nativeGroup,/export function nativeHighDepthPsdSource\(/);
+  assert.match(psdExportController,/nativeHighDepthPsdSource\(layer\)/);
+  assert.match(psdExportController,/from '\.\.\/core\/native-rgb16-isolated\.js'/);
+  assert.match(psdExportController,/buildNativeRgb16IsolatedComposite\(/);
+  assert.match(nativeGroup,/export function buildNativeRgb16IsolatedComposite\(/);
+  assert.match(nativeGroup,/return buildNativeRgb16IsolatedComposite\(doc,/);
+  assert.match(render,/prepareNativeRgb16GroupPreview\(doc,/);
+  assert.doesNotMatch(psdExportController,/function buildNativeRgb16IsolatedComposite\(/);
   assert.match(psdExportController,/nativePixelBuffer\?nativePsdBounds/);
   assert.match(psdExportController,/const bitsPerChannel=nativeDepths\.includes\(32\)\?32:nativeDepths\.includes\(16\)\?16:8/);
   assert.match(psdExportController,/if\(nativePixelBuffer\)item\.pixelBuffer=nativePixelBuffer/);
@@ -167,7 +175,7 @@ test('PSD/PSB Stage 12e routes native 16/32-bit PixelBuffers into Lr16/Lr32 writ
 });
 
 test('Stage 12e keeps honest fallback semantics for transformed or effect-bearing high-depth layers',()=>{
-  assert.match(psdExportController,/layerNeedsSemanticRasterWarning\(layer\)/);
+  assert.match(nativeGroup,/layerNeedsSemanticRasterWarning\(layer\)/); assert.match(psdExportController,/layerNeedsSemanticRasterWarning\(item\.layer\)/);
   assert.match(psdExportController,/downgradedHighDepth/);
   assert.match(psdExportController,/экспортированы через 8-bit raster preview/);
 });

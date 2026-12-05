@@ -52,19 +52,22 @@ test('layer mask feather creates bounded soft transitions', () => {
 });
 
 test('render/export owners consume one canonical mask-control alpha transform', async () => {
-  const [render, exportController, main] = await Promise.all([
+  const [render, exportController, main, nativeGroup] = await Promise.all([
     readFile(new URL('../src/core/render.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/document/psd-export-controller.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
+    readFile(new URL('../src/core/native-rgb16-isolated.js', import.meta.url), 'utf8'),
   ]);
   assert.match(render, /applyMaskControlsAlpha/);
   assert.match(render, /applyLayerMaskToContext/);
-  assert.match(exportController, /applyMaskControlsAlpha/);
+  assert.match(nativeGroup, /applyMaskControlsAlpha/);
+  assert.match(exportController, /prepareNativeRasterMaskPixels\(layer,bounds,/);
+  assert.match(render, /prepareNativeRasterMaskPixels\(layer,bounds,/);
   assert.match(exportController, /invert\/density\/feather/);
   assert.match(main, /Параметры растровой маски/);
   assert.match(main, /Инвертировать растровую маску/);
   assert.match(main, /Включить \/ отключить растровую маску/);
   assert.match(main, /Связать \/ отвязать растровую маску/);
   assert.match(render, /positionLayerMaskCoverage/);
-  assert.match(exportController, /multiplyAffineTransforms/);
+  assert.match(nativeGroup, /multiplyAffineTransforms/);
 });
