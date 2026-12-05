@@ -518,7 +518,7 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
 });
 
 test('two-level RGB16 rejects modes and geometry outside its bounded contract',async()=>{
-  for(const change of [d=>d.groups[1].blendMode='difference',d=>d.groups[0].blendMode='exclusion',d=>d.groups[1].blendMode='pass-through',
+  for(const change of [d=>d.groups[1].blendMode='soft-light',d=>d.groups[0].blendMode='color-dodge',d=>d.groups[1].blendMode='color-burn',d=>d.groups[0].blendMode='color',d=>d.groups[1].blendMode='pass-through',
     d=>d.layers[2].blendMode='multiply',d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
     d=>d.groups[1].parentGroupId=null,d=>d.colorProfile={kind:'icc'}]){
     const doc=make();doc.groups[0].blendMode='multiply';
@@ -538,6 +538,10 @@ test('two-level RGB16 Darken/Lighten compare native channel words at both isolat
   await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten'],['darken','lighten']);
 });
 
+test('two-level RGB16 Difference/Exclusion preserve exact native words at both isolated boundaries',async()=>{
+  await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion'],['difference','exclusion']);
+});
+
 async function verifyNestedRgb16ModePairs(modes,requiredModes){
   const contrast=['overlay','hard-light'];
   const fixtures=[
@@ -545,12 +549,18 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     [[65535,0,32768,60001],[0,65535,32767,50003],[65535,0,32768,40005]],
     [[10001,20003,50005,0],[45007,10009,40011,27015],[10013,60017,30019,50021]],
   ];
-  // Independent word-domain reference: Overlay/Hard Light pivots and per-channel Darken/Lighten extrema.
+  if(requiredModes.includes('difference'))fixtures.push(
+    [[32767,32768,12345,65535],[32768,32767,12345,65535],[32768,32767,12345,65535]],
+    [[0,65535,32768,65535],[65535,0,32767,65535],[0,65535,32768,65535]]
+  );
+  // Independent word-domain reference: pivot, extrema, absolute difference and exclusion polynomial.
   const blend=(b,s,m)=>{
     if(m==='multiply')return b*s/65535;
     if(m==='screen')return b+s-b*s/65535;
     if(m==='darken')return Math.min(b,s);
     if(m==='lighten')return Math.max(b,s);
+    if(m==='difference')return Math.abs(b-s);
+    if(m==='exclusion')return b+s-2*b*s/65535;
     if(contrast.includes(m)){
       const pivot=m==='overlay'?b:s;
       return pivot<32768?2*b*s/65535:65535-2*(65535-b)*(65535-s)/65535;
