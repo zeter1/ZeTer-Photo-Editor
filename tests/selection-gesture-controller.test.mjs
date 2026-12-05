@@ -137,3 +137,24 @@ test('magnetic selection traces intermediate edge points and finishes through th
   assert.equal(state.getShape().type,'polygon');
   assert.ok(state.getShape().points.length>=3);
 });
+
+test('long free lasso release retains all vertices, exact bounds and cancellation semantics', () => {
+  const previous={type:'rect',rect:{x:1,y:2,width:8,height:9}};
+  const state=setup({shape:previous});
+  state.controller.setType('lasso',{announce:false});
+  const started=state.controller.beginMarquee({x:2,y:2});
+  // Populate the owned drag buffer directly; replaying 200k UI moves is quadratic.
+  started.drag.points=Array.from({length:200_000},(_,i)=>({x:2+i%40,y:2+i%30}));
+  const last={x:60,y:61};
+  assert.equal(state.controller.finishMarquee(started.drag,last),true);
+  const completed=state.getShape();
+  assert.equal(completed.type,'lasso');
+  assert.equal(completed.points.length,200_001);
+  assert.deepEqual(completed.points.at(-1),last);
+  assert.deepEqual(selectionBounds(completed),{x:2,y:2,width:58,height:59});
+  assert.match(state.statuses.at(-1),/58.*59 px/);
+  const next=state.controller.beginMarquee({x:10,y:10});
+  state.controller.updateMarquee(next.drag,{x:20,y:10});
+  assert.equal(state.controller.cancelMarquee(next.drag,{draw:true}),true);
+  assert.deepEqual(state.getShape(),completed);
+});

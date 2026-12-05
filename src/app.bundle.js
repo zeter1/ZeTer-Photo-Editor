@@ -48,11 +48,19 @@ function selectionBounds(selection) {
   }
   const points = Array.isArray(selection.points) ? selection.points : [];
   if (!points.length) return null;
-  const xs = points.map(point => Number(point.x)).filter(Number.isFinite);
-  const ys = points.map(point => Number(point.y)).filter(Number.isFinite);
-  if (!xs.length || !ys.length) return null;
-  const left = Math.min(...xs); const right = Math.max(...xs);
-  const top = Math.min(...ys); const bottom = Math.max(...ys);
+  // Preserve finite-axis filtering without passing every vertex as an argument.
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (let i = 0; i < points.length; i++) {
+    if (!(i in points)) continue;
+    const x = Number(points[i].x), y = Number(points[i].y);
+    if (Number.isFinite(x)) {
+      left = Math.min(left, x); right = Math.max(right, x);
+    }
+    if (Number.isFinite(y)) {
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+  }
+  if (left === Infinity || top === Infinity) return null;
   return { x:left, y:top, width:right-left, height:bottom-top };
 }
 function selectionPathPoints(selection, ellipseSegments = 64) {
