@@ -16,18 +16,22 @@ export async function verifyRgb16GroupModesUi(client, ports) {
   await verifyGroupModesUi(client,ports,'nested-multiply');
   await verifyGroupModesUi(client,ports,'nested-overlay');
   await verifyGroupModesUi(client,ports,'nested-hard-light');
+  await verifyGroupModesUi(client,ports,'nested-darken');
+  await verifyGroupModesUi(client,ports,'nested-lighten');
 }
 async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) {
-  const nestedContrast=['nested-overlay','nested-hard-light'].includes(separable);
+  const nestedContrast=['nested-overlay','nested-hard-light','nested-darken','nested-lighten'].includes(separable);
   const nested=nestedContrast||['nested-normal','nested-screen','nested-multiply'].includes(separable);
-  const innerMode=separable==='nested-overlay'?'hard-light':separable==='nested-hard-light'?'overlay':'source-over';
-  const outerContrast=separable==='nested-overlay'?'overlay':'hard-light';
+  const innerMode=separable==='nested-overlay'?'hard-light':separable==='nested-hard-light'?'overlay':separable==='nested-darken'?'lighten':separable==='nested-lighten'?'darken':'source-over';
+  const outerContrast=separable==='nested-overlay'?'overlay':separable==='nested-darken'?'darken':separable==='nested-lighten'?'lighten':'hard-light';
   const bottom=nestedContrast?[18000,45000,27000,65535]:[1000,2000,3000,65535];
   const top=nestedContrast?[50000,10000,50001,65535]:[50000,10000,30000,65535];
   const outer=nestedContrast?[10000,42000,33000,65535]:[10000,20000,30000,65535];
   // Independent word-domain opaque reference, with a round at each group boundary.
   const blend=(b,t,m)=>{
     if(m==='source-over')return t;
+    if(m==='darken')return Math.min(b,t);
+    if(m==='lighten')return Math.max(b,t);
     const pivot=m==='overlay'?b:t;
     return pivot<32768?2*b*t/65535:65535-2*(65535-b)*(65535-t)/65535;
   };

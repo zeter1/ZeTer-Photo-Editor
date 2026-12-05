@@ -200,7 +200,7 @@ export function createPsdExportController({
   }
   
   const exactSeparableFolderModes = ['multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'];
-  // Bounded topology: one root isolated folder, or exactly two nested Normal/Multiply/Screen/Overlay/Hard Light folders.
+  // Bounded topology: one root isolated folder, or exactly two nested Normal/Multiply/Screen/Overlay/Hard Light/Darken/Lighten folders.
   // Every subtree must occupy a contiguous interval in bottom-to-top layer order.
   function nativeRgb16IsolatedGroup(exportDoc){
     const groups=exportDoc.groups||[];
@@ -211,9 +211,9 @@ export function createPsdExportController({
     const modes=['source-over',...exactSeparableFolderModes,'color','hue','saturation','luminosity'];
     if(groups.some(group=>!group.id||!modes.includes(group.blendMode)||group.clipping||
       (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
-    // Two levels allow Normal/Multiply/Screen/Overlay/Hard Light on folders, and only Normal on raster layers.
+    // Two levels allow Normal/Multiply/Screen/Overlay/Hard Light/Darken/Lighten on folders, and only Normal on raster layers.
     if(child&&(child.id===root.id||child.parentGroupId!==root.id||
-      groups.some(group=>!['source-over','multiply','screen','overlay','hard-light'].includes(group.blendMode))||
+      groups.some(group=>!['source-over','multiply','screen','overlay','hard-light','darken','lighten'].includes(group.blendMode))||
       exportDoc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over')))return null;
     const ids=new Set(groups.map(group=>group.id));
     if(exportDoc.layers.some(layer=>(layer.groupId&&!ids.has(layer.groupId))||!modes.includes(layer.blendMode||'source-over')))return null;

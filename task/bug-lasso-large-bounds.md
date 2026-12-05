@@ -1,6 +1,8 @@
 # BUG-LASSO-LARGE-BOUNDS — P1 / #121
 
-**Status:** IN PROGRESS — v1.47.52 reconciled candidate, exact-head and exact-main gates pending.
+**Status:** MERGED — exact-main acceptance pending.
+
+[#121](https://github.com/zeter1/ZeTer-Photo-Editor/pull/121) MERGED: exact head `df2113737afe896f4498f44174a791703ef8c87e` with [core PASS](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47512487547), [independent PASS](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47512487583), 13/13. Squash main `ffc2a9d44511ac02225a627418a36056252a4ad0`, tree `036cd7c8fff8a5080bffb55f5008506ec3226601` identical to exact head. Separate main [core PENDING](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47514321455), [independent PENDING](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47514321617); acceptance IN PROGRESS; dependent candidate must not merge before both pass. Large live pointer gesture remains NOT VERIFIED; regression uses controller-owned buffer, 200001 points. Parent selection CAP IN PROGRESS.
 
 [#432](https://github.com/zeter1/ZeTer-Photo-Editor/pull/432) ACCEPTED: exact main `40ae2d341c08e9eb52d6e2d8b833e6555fec815c`, tree `a356ff6bfe4793b1931ab4c997a214a5833057c2` identical to verified head `ddb444f562c476ef6ad9d8db42f998bb78450716`; [head core PASS](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47510652658), [head independent PASS](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47510652595), [main core PASS](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47511795935), [main independent PASS](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47511795940); 13/13 checks on each. Bounded nested encoded-sRGB16 Overlay/Hard Light accepted; parent CAP IN PROGRESS (not Adobe parity).
 
@@ -8,4 +10,4 @@ P1 BUG-LASSO-LARGE-BOUNDS v1.47.52: old PR #121 forward-reconciled, old head pre
 
 Exact local tested commit `34f59fb33947add5e9db9402bd1b69ca574a036d`, base `4a4293e066413cf1e802c11acb1b3867fcb48308` matches 18/18 non-task root entries of main; nine changed non-task Git blob SHAs identical. Fresh RED geometry 5/6 and gesture controller 6/7 (`RangeError` at selectionBounds for 200001 points) -> GREEN 13/13; expanded selection+version 112/112 PASS (Node v24.13.0). Deterministic generated build `96dbd1aaffa4ea53`, syntax and diff check PASS. Full real Chromium file:// `npm run test:browser` PASS exit 0 (147.03s). Full Windows `npm run check` FAIL: 1888 total / 1873 PASS / 10 SKIP / 5 known Linux-only proc/cgroup FAIL; no weakened gate. Large gesture test directly populated controller-owned drag buffer, not 200k physical pointer events; targeted live large-gesture probe denied by local bridge, NOT VERIFIED; no bypass. Fresh Linux exact-head and exact-main acceptance required.
 
-Next: verify actual remote exact head, review/protection, all checks and guarded merge; separate exact-main verification. Parent selection CAP not generally complete. [NEXT](NEXT.md).
+Next: complete separate exact-main verification; dependent RGB16 candidate can be tested but not merged. Parent selection CAP not generally complete. [NEXT](NEXT.md).
