@@ -481,3 +481,51 @@ test('nested RGB16 unsupported topology stays explicit and non-Normal native ble
   assert.ok(out.warnings.some(w=>w.includes('8-bit Canvas fallback')));
   assert.equal(JSON.stringify(doc),before);
 });
+
+test('two-level RGB16 Multiply/Screen use each finished isolated surface against its immediate parent',async()=>{
+  const root=[10001,20003,30005,32768],base=[20007,30009,40011,40015],source=[60013,10017,20019,50021];
+  const over=(b,s,coverage,mode)=>{
+    const ab=b[3]/65535,as=s[3]/65535*coverage,ao=as+ab*(1-as);
+    const blend=(cb,cs)=>mode==='multiply'?cb*cs/65535:mode==='screen'?cb+cs-cb*cs/65535:cs;
+    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+blend(v,s[i])*as*ab)/ao)).concat(Math.round(ao*65535));
+  };
+  const maskController=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
+    createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
+    renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
+  }});
+  for(const outerMode of ['source-over','multiply','screen'])for(const innerMode of ['source-over','multiply','screen']){
+    if(outerMode==='source-over'&&innerMode==='source-over')continue;
+    const doc=make();
+    Object.assign(doc.groups[0],{blendMode:outerMode,opacity:.5,mask:{enabled:true,invert:true,density:.5}});
+    doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:innerMode,visible:true,opacity:.75,mask:{enabled:true,invert:true,density:.25}});
+    doc.layers=[layer('root',root),layer('outer base',base,'g'),layer('inner top',source,'inner')];
+    const expected=over(root,over(base,source,.75*191/255,innerMode),.5*128/255,outerMode);
+    const before=JSON.stringify(doc),out=await maskController.prepareDocument(doc);
+    assert.equal(out.composite,null);
+    assert.deepEqual([...out.compositePixelBuffer.data],expected,outerMode+'/'+innerMode);
+    for(const encode of [encodePsd,encodePsb]){
+      const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+      const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/65535;
+      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>Math.round(v*alpha+65535*(1-alpha))),expected[3]]);
+      const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+      const g=parsed.groups.find(g=>g.name==='g'),h=parsed.groups.find(g=>g.name==='inner');
+      assert.equal(g.blendMode,outerMode);assert.equal(h.blendMode,innerMode);assert.equal(h.parentKey,g.key);
+      assert.equal(g.mask.pixels[3],128);assert.equal(h.mask.pixels[3],191);
+      assert.deepEqual([...parsed.layers.find(l=>l.name==='inner top').pixelBuffer.data],source);
+    }
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
+
+test('two-level RGB16 Multiply/Screen rejects modes and geometry outside its bounded contract',async()=>{
+  for(const change of [d=>d.groups[1].blendMode='overlay',d=>d.groups[1].blendMode='pass-through',
+    d=>d.layers[2].blendMode='multiply',d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
+    d=>d.groups[1].parentGroupId=null,d=>d.colorProfile={kind:'icc'}]){
+    const doc=make();doc.groups[0].blendMode='multiply';
+    doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:'screen',visible:true,opacity:.5});
+    doc.layers=[layer('root',[10000,20000,30000,65535]),layer('outer base',[20000,30000,40000,65535],'g'),layer('inner top',[60000,10000,20000,65535],'inner')];
+    change(doc);const before=JSON.stringify(doc);
+    await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
