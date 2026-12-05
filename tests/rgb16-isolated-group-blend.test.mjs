@@ -517,8 +517,8 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
   }
 });
 
-test('two-level RGB16 Multiply/Screen rejects modes and geometry outside its bounded contract',async()=>{
-  for(const change of [d=>d.groups[1].blendMode='darken',d=>d.groups[1].blendMode='pass-through',
+test('two-level RGB16 rejects modes and geometry outside its bounded contract',async()=>{
+  for(const change of [d=>d.groups[1].blendMode='difference',d=>d.groups[0].blendMode='exclusion',d=>d.groups[1].blendMode='pass-through',
     d=>d.layers[2].blendMode='multiply',d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
     d=>d.groups[1].parentGroupId=null,d=>d.colorProfile={kind:'icc'}]){
     const doc=make();doc.groups[0].blendMode='multiply';
@@ -531,17 +531,26 @@ test('two-level RGB16 Multiply/Screen rejects modes and geometry outside its bou
 });
 
 test('two-level RGB16 Overlay/Hard Light use the correct pivot on each finished isolated surface',async()=>{
-  const existing=['source-over','multiply','screen'];
-  const contrast=['overlay','hard-light'],modes=[...existing,...contrast];
+  await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light'],['overlay','hard-light']);
+});
+
+test('two-level RGB16 Darken/Lighten compare native channel words at both isolated boundaries',async()=>{
+  await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten'],['darken','lighten']);
+});
+
+async function verifyNestedRgb16ModePairs(modes,requiredModes){
+  const contrast=['overlay','hard-light'];
   const fixtures=[
     [[10001,42003,32767,32768],[20007,50009,32768,40015],[60013,10017,32767,50021]],
     [[65535,0,32768,60001],[0,65535,32767,50003],[65535,0,32768,40005]],
     [[10001,20003,50005,0],[45007,10009,40011,27015],[10013,60017,30019,50021]],
   ];
-  // Independent word-domain reference: Overlay pivots on the backdrop, Hard Light on the source.
+  // Independent word-domain reference: Overlay/Hard Light pivots and per-channel Darken/Lighten extrema.
   const blend=(b,s,m)=>{
     if(m==='multiply')return b*s/65535;
     if(m==='screen')return b+s-b*s/65535;
+    if(m==='darken')return Math.min(b,s);
+    if(m==='lighten')return Math.max(b,s);
     if(contrast.includes(m)){
       const pivot=m==='overlay'?b:s;
       return pivot<32768?2*b*s/65535:65535-2*(65535-b)*(65535-s)/65535;
@@ -558,7 +567,7 @@ test('two-level RGB16 Overlay/Hard Light use the correct pivot on each finished 
     renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
   }});
   for(const [root,base,source] of fixtures)for(const outerMode of modes)for(const innerMode of modes){
-    if(!contrast.includes(outerMode)&&!contrast.includes(innerMode))continue;
+    if(!requiredModes.includes(outerMode)&&!requiredModes.includes(innerMode))continue;
     const doc=make();
     Object.assign(doc.groups[0],{blendMode:outerMode,opacity:.5,mask:{enabled:true,invert:true,density:.5}});
     doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:innerMode,visible:true,opacity:.75,mask:{enabled:true,invert:true,density:.25}});
@@ -580,4 +589,4 @@ test('two-level RGB16 Overlay/Hard Light use the correct pivot on each finished 
     }
     assert.equal(JSON.stringify(doc),before);
   }
-});
+}
