@@ -784,7 +784,8 @@ export async function renderDocument(canvas, doc, { checker = false, rasterOverr
     contentCtx.save(); contentCtx.fillStyle = doc.background; contentCtx.fillRect(0, 0, doc.width, doc.height); contentCtx.restore();
   }
   const nativePreview=await prepareNativeRgb16GroupPreview(doc,{rasterOverrides,prepareMask:async(layer,bounds)=>{
-    if(layer.mask?.dataUrl && !await getImage(layer.mask.dataUrl))throw new Error('Native RGB16 preview mask unavailable');
+    // Damaged visible masks cannot enter the exact preview; retain the normal renderer fallback.
+    if(layer.mask?.dataUrl && !await getImage(layer.mask.dataUrl))return null;
     return prepareNativeRasterMaskPixels(layer,bounds,{createCanvas:()=>document.createElement('canvas'),renderLayer});
   }});
   if(nativePreview){

@@ -4,6 +4,7 @@ import { createPixelBuffer, serializePixelBufferSource, compositePixelBufferLaye
 import { prepareNativeRgb16GroupPreview, prepareNativeRasterMaskPixels } from '../src/core/native-rgb16-isolated.js';
 import { createPsdExportController } from '../src/document/psd-export-controller.js';
 import { encodePsd, encodePsb, decodePsd } from '../src/formats/psd.js';
+import { referenceNonSeparable } from '../tools/rgb16-non-separable-oracle.mjs';
 
 const layer=(id,values,groupId=null,blendMode='source-over')=>({
   id,name:id,type:'raster',visible:true,groupId,clipping:false,x:0,y:0,width:1,height:1,scaleX:1,scaleY:1,rotation:0,opacity:1,blendMode,filters:{},styles:null,
@@ -504,7 +505,7 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
     const before=JSON.stringify(doc),out=await maskController.prepareDocument(doc);
     assert.equal(out.composite,null);
     assert.deepEqual([...out.compositePixelBuffer.data],expected,outerMode+'/'+innerMode);
-    if([outerMode,innerMode].some(mode=>mode==='color-dodge'||mode==='color-burn')){
+    if([outerMode,innerMode].some(mode=>mode==='color-dodge'||mode==='color-burn'||nonSeparableModes.includes(mode))){
       const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:(layer,bounds)=>prepareNativeRasterMaskPixels(layer,bounds,{
         createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
         renderLayer(){throw Error('unexpected rasterization');}
@@ -526,7 +527,7 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
 });
 
 test('two-level RGB16 rejects modes and geometry outside its bounded contract',async()=>{
-  for(const change of [d=>d.layers[2].blendMode='soft-light',d=>d.layers[2].blendMode='color-dodge',d=>d.layers[2].blendMode='color-burn',d=>d.groups[0].blendMode='color',d=>d.groups[1].blendMode='pass-through',
+  for(const change of [d=>d.layers[2].blendMode='soft-light',d=>d.layers[2].blendMode='color-dodge',d=>d.layers[2].blendMode='color-burn',d=>d.layers[2].blendMode='color',d=>d.groups[1].blendMode='pass-through',
     d=>d.layers[2].blendMode='multiply',d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
     d=>d.groups[1].parentGroupId=null,d=>d.colorProfile={kind:'icc'}]){
     const doc=make();doc.groups[0].blendMode='multiply';
@@ -558,6 +559,23 @@ test('two-level RGB16 Color Dodge/Burn preserve endpoint priority and native wor
   await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'],['color-dodge','color-burn']);
 });
 
+const nonSeparableModes=['color','hue','saturation','luminosity'];
+test('opaque RGB16 Saturation rounds exact half words upward',()=>{
+  const buffer=words=>createPixelBuffer({width:1,height:1,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(words)});
+  // Sat=30190, Lum=19660.5; expected RGB before quantization:
+  // 40793.5, 10603.5, 10603.5.
+  const result=compositePixelBufferLayers(1,1,[
+    {buffer:buffer([65535,0,0,65535]),blendMode:'source-over'},
+    {buffer:buffer([35345,35345,65535,65535]),blendMode:'saturation'}
+  ],{bitsPerChannel:16,colorSpace:'srgb'});
+  assert.deepEqual([...result.data],[40794,10604,10604,65535]);
+});
+
+test('two-level RGB16 all 112 new non-separable mode pairs preserve native PSD/PSB words and preview',async()=>{
+  await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonSeparableModes],nonSeparableModes);
+});
+
+
 async function verifyNestedRgb16ModePairs(modes,requiredModes){
   const contrast=['overlay','hard-light'];
   const fixtures=[
@@ -583,6 +601,17 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     [[1,65534,32767,65535],[1,65534,32767,65535],[65534,1,32768,65535],true],
     [[1,32768,65534,65535],[65534,32767,1,65535],[1,32768,65534,65535],true],
     [[0,65535,1,32768],[65535,0,65534,32767],[0,65535,65534,50021]]
+  );
+  if(requiredModes.includes('color'))fixtures.push(
+    [[0,0,0,65535],[65535,0,0,65535],[0,65535,65535,65535],true],
+    [[65535,65535,65535,65535],[0,0,65535,65535],[65535,65535,0,65535],true],
+    [[1,1,1,65535],[32768,32768,32768,65535],[65534,65534,65534,65535],true],
+    [[65535,0,0,65535],[0,0,65535,65535],[0,65535,0,65535],true],
+    [[32767,32768,32769,65535],[65534,65535,65535,65535],[0,1,1,65535],true],
+    [[65535,65534,0,65535],[1,1,0,65535],[65535,1,65535,65535],true],
+    [[0,65535,65535,0],[65535,0,65535,0],[1,65534,32768,0]],
+    [[0,65535,1,65535],[65534,1,65535,0],[32767,32768,32769,40005]],
+    [[65535,0,65535,10001],[0,65535,0,65535],[32768,32768,32768,65535]]
   );
   // Independent word-domain reference: pivot, extrema, difference, exclusion, Soft Light and Dodge/Burn.
   const blend=(b,s,m)=>{
@@ -615,14 +644,17 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
   const over=(b,s,coverage,m)=>{
     const ab=b[3]/65535,as=s[3]/65535*coverage,ao=as+ab*(1-as);
     if(!ao)return [0,0,0,0];
-    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+blend(v,s[i],m)*as*ab)/ao)).concat(Math.round(ao*65535));
+    const mixed=nonSeparableModes.includes(m)?referenceNonSeparable(b,s,m):b.slice(0,3).map((v,i)=>blend(v,s[i],m));
+    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+mixed[i]*as*ab)/ao)).concat(Math.round(ao*65535));
   };
   const maskController=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
     createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
     renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
   }});
+  let exercised=0;
   for(const [root,base,source,opaque] of fixtures)for(const outerMode of modes)for(const innerMode of modes){
     if(!requiredModes.includes(outerMode)&&!requiredModes.includes(innerMode))continue;
+    exercised++;
     const doc=make();
     Object.assign(doc.groups[0],{blendMode:outerMode,opacity:opaque?1:.5,...(opaque?{}:{mask:{enabled:true,invert:true,density:.5}})});
     doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:innerMode,visible:true,opacity:opaque?1:.75,...(opaque?{}:{mask:{enabled:true,invert:true,density:.25}})});
@@ -630,8 +662,8 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     const expected=over(root,over(base,source,opaque?1:.75*191/255,innerMode),opaque?1:.5*128/255,outerMode);
     const before=JSON.stringify(doc),out=await maskController.prepareDocument(doc);
     assert.equal(out.composite,null);assert.equal(out.bitsPerChannel,16);
-    assert.deepEqual([...out.compositePixelBuffer.data],expected,outerMode+'/'+innerMode);
-    if([outerMode,innerMode].some(mode=>mode==='color-dodge'||mode==='color-burn')){
+    assert.deepEqual([...out.compositePixelBuffer.data],expected,outerMode+'/'+innerMode+' '+JSON.stringify({root,base,source,opaque,inner:over(base,source,opaque?1:.75*191/255,innerMode)}));
+    if([outerMode,innerMode].some(mode=>mode==='color-dodge'||mode==='color-burn'||nonSeparableModes.includes(mode))){
       const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:(layer,bounds)=>prepareNativeRasterMaskPixels(layer,bounds,{
         createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
         renderLayer(){throw Error('unexpected rasterization');}
@@ -641,7 +673,7 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     for(const encode of [encodePsd,encodePsb]){
       const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
       const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/65535;
-      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>Math.round(v*alpha+65535*(1-alpha))),expected[3]]);
+      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>alpha>0&&alpha<1?Math.round(v*alpha+65535*(1-alpha)):v),expected[3]]);
       const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
       const g=parsed.groups.find(g=>g.name==='g'),h=parsed.groups.find(g=>g.name==='inner');
       assert.equal(g.blendMode,outerMode);assert.equal(h.blendMode,innerMode);assert.equal(h.parentKey,g.key);
@@ -651,6 +683,7 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     }
     assert.equal(JSON.stringify(doc),before);
   }
+  if(requiredModes.includes('color'))assert.equal(exercised,112*12);
 }
 
 test('native Dodge/Burn display path keeps unsupported preview states on the existing renderer and validates budget before masks',async()=>{
@@ -665,7 +698,7 @@ test('native Dodge/Burn display path keeps unsupported preview states on the exi
   const variants=[
     d=>d.groups[1].parentGroupId=null,
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over'}),
-    d=>d.groups[1].blendMode='color',
+    d=>d.layers[2].blendMode='color',
     d=>d.groups[1].blendMode='pass-through',
     d=>d.layers[2].blendMode='multiply',
     d=>d.layers[2].clipping=true,
@@ -693,5 +726,47 @@ test('native Dodge/Burn display path keeps unsupported preview states on the exi
     renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
   }}).prepareDocument(doc);
   assert.deepEqual([...preview.data],[...out.compositePixelBuffer.data]);
+  assert.equal(JSON.stringify(doc),before);
+});
+
+
+test('bounded non-separable preview skips hidden masks, and rejects damaged visible mask/source before composition',async()=>{
+  const nested=()=>{
+    const doc=make();
+    Object.assign(doc.groups[0],{blendMode:'color',opacity:1});
+    doc.groups.push({id:'inner',parentGroupId:'g',blendMode:'hue',visible:true,opacity:1});
+    doc.layers=[layer('root',[65535,0,32768,65535]),layer('base',[1,65534,32768,65535],'g'),layer('top',[65534,1,32767,65535],'inner')];
+    return doc;
+  };
+  const mask={enabled:true,dataUrl:'data:image/png;base64,broken'};
+  const noMask=()=>{throw Error('hidden or disabled mask must not be decoded');};
+  for(const change of [
+    d=>{d.groups[0].visible=false;d.groups[0].mask=mask;d.groups[1].mask=mask;d.layers[2].mask=mask;},
+    d=>{d.groups[0].opacity=0;d.groups[1].mask=mask;d.layers[2].mask=mask;},
+    d=>{d.groups[1].visible=false;d.groups[1].mask=mask;d.layers[2].mask=mask;},
+    d=>{d.layers[2].visible=false;d.layers[2].mask=mask;},
+    d=>{d.layers[2].opacity=0;d.layers[2].mask=mask;},
+    d=>{d.groups[0].mask={...mask,enabled:false};d.layers[2].mask={...mask,enabled:false};}
+  ]){
+    const doc=nested();change(doc);
+    const before=JSON.stringify(doc),preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:noMask});
+    const control=structuredClone(doc);
+    for(const entry of [...control.groups,...control.layers])delete entry.mask;
+    const out=await controller().prepareDocument(control);
+    assert.deepEqual([...preview.data],[...out.compositePixelBuffer.data]);
+    assert.equal(JSON.stringify(doc),before);
+  }
+  for(const target of ['group','layer']){
+    const doc=nested();(target==='group'?doc.groups[0]:doc.layers[2]).mask=mask;
+    const before=JSON.stringify(doc);
+    for(const pixels of [null,Uint8ClampedArray.of(255)]){
+      assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask:async()=>pixels}),null);
+    }
+    assert.equal(JSON.stringify(doc),before);
+  }
+  const doc=nested();doc.layers[2].highDepthSource.dataUrl='broken';
+  const before=JSON.stringify(doc);
+  assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask:noMask}),null);
+  await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
   assert.equal(JSON.stringify(doc),before);
 });
