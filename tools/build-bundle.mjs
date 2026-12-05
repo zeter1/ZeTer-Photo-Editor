@@ -1,5 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { publishBuildArtifacts } from './build-output-transaction.mjs';
+import { workerArtifact } from './build-tiled-inpaint-worker.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const sources = [
@@ -179,13 +181,11 @@ const buildId = hashBuild([normalizedIndex, stylesSource, bundle]);
 const stampedIndex = stampBuildMeta(versionedIndex, buildId);
 const versionManifest = JSON.stringify({ version: packageJson.version, build: buildId }, null, 2) + '\n';
 
-await Promise.all([
-  writeFile(resolve(root, 'src/app.bundle.js'), bundle, 'utf8'),
-  writeFile(resolve(root, 'index.html'), stampedIndex, 'utf8'),
-  writeFile(resolve(root, 'version.json'), versionManifest, 'utf8'),
+// All four related generated outputs are prepared before any publication.
+await publishBuildArtifacts([
+  { path: resolve(root, 'src/app.bundle.js'), content: bundle },
+  { path: resolve(root, 'index.html'), content: stampedIndex },
+  { path: resolve(root, 'version.json'), content: versionManifest },
+  workerArtifact,
 ]);
-console.log(`Built src/app.bundle.js and cache manifest ${buildId}`);
-
-// The detached file://-compatible Worker supplier is a second deterministic
-// generated artifact. Keep its source in sync with the shared pixel kernel.
-await import('./build-tiled-inpaint-worker.mjs');
+console.log(`Built src/app.bundle.js, Worker and cache manifest ${buildId}`);

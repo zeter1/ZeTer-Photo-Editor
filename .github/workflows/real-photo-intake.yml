@@ -49,6 +49,9 @@ on:
       - tests/browser-real-photo-completed-preview-success.test.mjs
       - src/workspace/session-controller.js
       - src/app.bundle.js
+      - tools/build-bundle.mjs
+      - tools/build-tiled-inpaint-worker.mjs
+      - tools/build-output-transaction.mjs
       - tools/browser-inpaint-mid-kernel-smoke.mjs
       - tools/browser-real-photo-memory-evidence.mjs
       - tests/browser-real-photo-memory-evidence.test.mjs
@@ -104,6 +107,9 @@ on:
       - tests/browser-real-photo-completed-preview-success.test.mjs
       - src/workspace/session-controller.js
       - src/app.bundle.js
+      - tools/build-bundle.mjs
+      - tools/build-tiled-inpaint-worker.mjs
+      - tools/build-output-transaction.mjs
       - tools/browser-inpaint-mid-kernel-smoke.mjs
       - tools/browser-real-photo-memory-evidence.mjs
       - tests/browser-real-photo-memory-evidence.test.mjs

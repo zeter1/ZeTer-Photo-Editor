@@ -1,5 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { publishBuildArtifacts } from './build-output-transaction.mjs';
 
 // Standalone classic Worker code: no module imports, fetch(), importScripts()
 // or server are required. A parent file:// page loads the generated supplier
@@ -62,10 +64,15 @@ const output = [
   '})();',
   '',
 ].join('\n');
-const outputPath = resolve(root, 'src/core/tiled-inpaint-worker-source.js');
-if (process.argv.includes('--check')) {
-  const actual = await readFile(outputPath, 'utf8');
-  if (actual !== output) throw new Error('Generated tiled Worker source is stale; run npm run build');
-} else {
-  await writeFile(outputPath, output, 'utf8');
+export const workerArtifact = { path: resolve(root, 'src/core/tiled-inpaint-worker-source.js'), content: output };
+
+// Importing the generator only prepares bytes. Direct CLI use retains --check
+// and standalone generation without publishing the other build outputs.
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  if (process.argv.includes('--check')) {
+    const actual = await readFile(workerArtifact.path, 'utf8');
+    if (actual !== output) throw new Error('Generated tiled Worker source is stale; run npm run build');
+  } else {
+    await publishBuildArtifacts([workerArtifact]);
+  }
 }
