@@ -1,22 +1,20 @@
-# NEXT - ZeTer Photo Editor
+# NEXT — ZeTer Photo Editor
 
-> **CURRENT TASK/ID:** CAP-PSD-NATIVE-NESTED-ISOLATED-RGB16-RASTER-BLEND / v1.48.0.
-> **PRIORITY:** P1 native precision; HIGH risk.
-> **STATUS:** IN PROGRESS - local focused + full dedicated Chromium PASS; Windows full check has five known Linux-only FAIL; required Linux gates outstanding.
-> **BASE MAIN SHA:** `4a5a5514208973ff639053344421aeccf2bcbd6e`
-> **ACTIVE PR:** none at local preparation; branch `feat/psd-rgb16-nested-raster-blend-20261205`.
-> **LAST VERIFIED MAIN:** v1.47.57 #437 ACCEPTED, exact main `4a5a5514208973ff639053344421aeccf2bcbd6e`, head `5d666c2f70d565d5e88896cbeaa1bc4d3539d207`, tree `2da39f5e0c2b49c653b31ec841f0e2cfbf99be79`. [Main core](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47539841690) and [independent](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47539841712) SUCCESS, 13/13.
-> **IMPLEMENTATION:** Same shared native compositor; all 16 raster modes inside either isolated group, immediate backdrop, existing mask/opacity/straight alpha and bounded typed preview. Root rasters Normal, existing unsupported guards unchanged. No dependencies; ordinary revert. MINOR version for substantial new native format capability.
-> **EVIDENCE:** RED 0/1 -> GREEN 1/1; focused 85/85; synthetic independent word oracle 564 cases, PSD/PSB/typed preview, structure/words/no mutation; real Chromium file:// two journeys / four PSD/PSB roundtrips, UI Properties, History, ZPE PASS. Full Windows npm check exit 1: 1898 tests / 1883 PASS / 10 SKIP / 5 known Linux-only proc/cgroup FAIL; no weakened gates. Full dedicated real Chromium PSD browser profile PASS exit 0 (139.43 s). Build 773e4fd153f7bd5f; bundle blob c8715a2feb281a7be3a91bd8edc1bf65bb714fd9; worker blob 5a435a33d092b5f3179a0cc0f0bdbd91a3d53275. Syntax/diff PASS.
-> **REMAINING ACCEPTANCE:** exact candidate commit/blobs/tree, PR, 13 required Linux exact-head checks and separate exact-main checks after guarded merge.
-> **NEXT IMPLEMENTATION ACTION:** after ACCEPTED, re-evaluate P0/P1 and test bounded deeper isolated group topology or multiple independent groups, without weakening guards.
-> **BLOCKERS:** Adobe-authored oracle; genuine camera DNG/LibRaw; large real pointer gesture NOT VERIFIED; >2 levels, multiple independent groups, pass-through/clipping/adjustments/ICC/Float32/CMYK outside bounded scope; conservative 32 MiB preview estimate not measured peak.
+CURRENT TASK/ID: CAP-PSD-NATIVE-INDEPENDENT-ISOLATED-RGB16-GROUPS / v1.49.0
+PRIORITY: P1, HIGH
+STATUS: LOCAL CANDIDATE — not ACCEPTED
+BASE MAIN SHA: 758caaf9988f74a58a47a9b92635fbe15f939ab4
+ACTIVE PR: none at local verification; branch feat/psd-rgb16-independent-groups-20261205
+LAST VERIFIED MAIN: v1.48.0 #438 ACCEPTED, exact main 13/13 SUCCESS; tree f4874c4eb36f42fe132bf0da6311a35e9a023c3f, Build 773e4fd153f7bd5f.
 
-## Short queue
+P1 CAP-PSD-NATIVE-INDEPENDENT-ISOLATED-RGB16-GROUPS / v1.49.0 LOCAL CANDIDATE, HIGH. Exactly two independent root isolated encoded-sRGB16 groups (Normal/Multiply/Screen; Normal rasters), with interposed root rasters, shared bounded topology planner for preview/export. No additional group count/depth or nested blend expansion. Unique IDs, parents/cycles/contiguity, visibility, opacity, masks, direct backdrop and resource caps guarded. New RED 1/2; focused GREEN 66/66; synthetic independent word-domain oracle, real Chromium file:// PSD/PSB, History, ZPE Blob save/reopen, full dedicated PSD profile exit 0 (127.88s). Windows npm run check exit 1: 1901 tests, 1886 PASS, 10 SKIP, 5 known Linux-only cgroup FAIL; no weakened gate. Build 9278c18f427f2173. Exact-head/main Linux acceptance still mandatory. 32 MiB preview estimate is not measured peak. Adobe-authored oracle BLOCKED. See task/002-psd-folder-group-mask.md and task/NEXT.md.
 
-1. P1 current raster blend candidate acceptance.
-2. P1 CAP-RAW-CAMERA-ORACLE (external reference blocked).
-3. P1 evaluate deeper isolated groups and multiple independent groups, precise native preview gaps.
-4. P2 Stage 6 Tiled Worker, Stage 8 ICC, Stage 2 vector masks.
+REMAINING ACCEPTANCE: verify local commit/tree and all changed blobs; publish only identical tree based on exact current main; review actual PR diff, all 13 exact-head checks, guarded merge, then all 13 exact-main checks before ACCEPTED/DONE. Do not duplicate PRs.
 
-[Lasso journal](bug-lasso-large-bounds.md) | [Stage 17a journal](002-psd-folder-group-mask.md) | [Capability matrix](CAPABILITY_MATRIX.md) | [task map](README.md).
+NEXT ACTION: complete publication and acceptance of this bounded candidate; re-evaluate P0/P1 and remaining topology combinations only after verification.
+
+BLOCKERS / LIMITS: #120 Windows safe filenames remains BLOCKED: prior Bridgerator DENIED, no evidence of authorized removal; existing branch and RED test preserved, no bypass. No claim of full Adobe compatibility, no measured 32 MiB peak, no additional group count/depth, independent groups currently limited to Normal/Multiply/Screen and Normal rasters. Preserve preexisting guards. Windows Linux-only cgroup FAIL is not PASS. Adobe-authored oracle and camera DNG remain open.
+
+2026-12-05 — v1.48.0 / #438 ACCEPTED, bounded nested isolated RGB16 raster blend DONE. PR head c7170c613a0c5e1ed47cf006a3a91ec22134578d; main 758caaf9988f74a58a47a9b92635fbe15f939ab4; tree f4874c4eb36f42fe132bf0da6311a35e9a023c3f; Build 773e4fd153f7bd5f. Exact-head and exact-main 13/13 SUCCESS; main Core https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47543098003 ; Independent https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47543098012 ; acceptance https://github.com/zeter1/ZeTer-Photo-Editor/pull/438#issuecomment-7441542810 .
+
+See task/CAPABILITY_MATRIX.md, task/002-psd-folder-group-mask.md and docs/testing/TEST_MATRIX.md.
