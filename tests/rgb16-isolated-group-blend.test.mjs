@@ -518,7 +518,7 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
 });
 
 test('two-level RGB16 rejects modes and geometry outside its bounded contract',async()=>{
-  for(const change of [d=>d.groups[1].blendMode='soft-light',d=>d.groups[0].blendMode='color-dodge',d=>d.groups[1].blendMode='color-burn',d=>d.groups[0].blendMode='color',d=>d.groups[1].blendMode='pass-through',
+  for(const change of [d=>d.layers[2].blendMode='soft-light',d=>d.groups[0].blendMode='color-dodge',d=>d.groups[1].blendMode='color-burn',d=>d.groups[0].blendMode='color',d=>d.groups[1].blendMode='pass-through',
     d=>d.layers[2].blendMode='multiply',d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
     d=>d.groups[1].parentGroupId=null,d=>d.colorProfile={kind:'icc'}]){
     const doc=make();doc.groups[0].blendMode='multiply';
@@ -542,6 +542,10 @@ test('two-level RGB16 Difference/Exclusion preserve exact native words at both i
   await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion'],['difference','exclusion']);
 });
 
+test('two-level RGB16 Soft Light covers both piecewise pivots and preserves editable native words',async()=>{
+  await verifyNestedRgb16ModePairs(['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light'],['soft-light']);
+});
+
 async function verifyNestedRgb16ModePairs(modes,requiredModes){
   const contrast=['overlay','hard-light'];
   const fixtures=[
@@ -553,7 +557,14 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     [[32767,32768,12345,65535],[32768,32767,12345,65535],[32768,32767,12345,65535]],
     [[0,65535,32768,65535],[65535,0,32767,65535],[0,65535,32768,65535]]
   );
-  // Independent word-domain reference: pivot, extrema, absolute difference and exclusion polynomial.
+  if(requiredModes.includes('soft-light'))fixtures.push(
+    [[16383,16384,16385,65535],[16383,16384,16385,65535],[32767,32768,32769,65535]],
+    [[0,1,65535,65535],[0,1,65535,65535],[65535,65534,0,65535]],
+    [[16384,32768,65534,65535],[16384,32768,65534,65535],[65535,0,32768,65535]],
+    [[16383,16384,16385,65535],[32767,32768,32769,65535],[32767,32768,32769,65535]],
+    [[0,1,65535,0],[16383,16384,16385,32768],[65535,65534,32769,32767]]
+  );
+  // Independent word-domain reference: pivot, extrema, difference, exclusion and Soft Light.
   const blend=(b,s,m)=>{
     if(m==='multiply')return b*s/65535;
     if(m==='screen')return b+s-b*s/65535;
@@ -561,6 +572,12 @@ async function verifyNestedRgb16ModePairs(modes,requiredModes){
     if(m==='lighten')return Math.max(b,s);
     if(m==='difference')return Math.abs(b-s);
     if(m==='exclusion')return b+s-2*b*s/65535;
+    if(m==='soft-light'){
+      const M=65535;
+      if(2*s<=M)return b*b/M+2*s*b*(M-b)/(M*M);
+      const D=4*b<=M?16*b**3/(M*M)-12*b*b/M+4*b:Math.sqrt(b*M);
+      return b+(2*s/M-1)*(D-b);
+    }
     if(contrast.includes(m)){
       const pivot=m==='overlay'?b:s;
       return pivot<32768?2*b*s/65535:65535-2*(65535-b)*(65535-s)/65535;
