@@ -200,7 +200,7 @@ export function createPsdExportController({
   }
   
   const exactSeparableFolderModes = ['multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'];
-  // Bounded topology: one root isolated folder, or exactly two nested Normal folders.
+  // Bounded topology: one root isolated folder, or exactly two nested Normal/Multiply/Screen folders.
   // Every subtree must occupy a contiguous interval in bottom-to-top layer order.
   function nativeRgb16IsolatedGroup(exportDoc){
     const groups=exportDoc.groups||[];
@@ -211,9 +211,9 @@ export function createPsdExportController({
     const modes=['source-over',...exactSeparableFolderModes,'color','hue','saturation','luminosity'];
     if(groups.some(group=>!group.id||!modes.includes(group.blendMode)||group.clipping||
       (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
-    // Two levels deliberately allow only Normal on both folders and their raster layers.
+    // Two levels allow Normal/Multiply/Screen on folders, and only Normal on raster layers.
     if(child&&(child.id===root.id||child.parentGroupId!==root.id||
-      groups.some(group=>group.blendMode!=='source-over')||
+      groups.some(group=>!['source-over','multiply','screen'].includes(group.blendMode))||
       exportDoc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over')))return null;
     const ids=new Set(groups.map(group=>group.id));
     if(exportDoc.layers.some(layer=>(layer.groupId&&!ids.has(layer.groupId))||!modes.includes(layer.blendMode||'source-over')))return null;
@@ -351,7 +351,7 @@ export function createPsdExportController({
   }
   
   async function preparePsdExport(exportDoc){
-    // Native RGB16 exact modes: flat non-separable rasters or one bounded isolated folder.
+    // Native RGB16 exact modes: flat non-separable rasters or a bounded isolated folder hierarchy.
     // An explicit native supported separable folder must not silently use Canvas8 fallback.
     const hasNativePrecision = exportDoc.layers.some(layer => layer.highDepthSource &&
       (layer.highDepthSource.bitsPerChannel > 8 || layer.highDepthSource.model === 'cmyk'));
