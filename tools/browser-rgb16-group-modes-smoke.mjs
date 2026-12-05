@@ -11,17 +11,21 @@ export async function verifyRgb16GroupModesUi(client, ports) {
   await verifyGroupModesUi(client,ports,'dodge-burn');
   await verifyGroupModesUi(client,ports,'burn-dodge');
   await verifyGroupModesUi(client,ports,'normal-only');
+  await verifyGroupModesUi(client,ports,'nested-normal');
 }
 async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) {
+  const nested=separable==='nested-normal';
+  const normalOnly=separable==='normal-only'||nested;
   const dodgeBurn=[['color-dodge',[102,85,166,255]],['color-burn',[20,39,59,255]]];
-  const modes=separable==='normal-only'?[['multiply',[34,45,85,255]],['source-over',[117,58,117,255]]]:separable==='dodge-burn'?dodgeBurn:separable==='burn-dodge'?[...dodgeBurn].reverse():separable==='remaining'?[['darken',[39,58,117,255]],['lighten',[117,78,117,255]],['difference',[97,58,58,255]],['exclusion',[106,85,122,255]],['soft-light',[55,59,114,255]]]:separable==='contrast'?[['overlay',[49,51,112,255]],['hard-light',[96,51,112,255]]]:separable?[['multiply',[34,45,85,255]],['screen',[121,91,148,255]]]:[['color',[105,46,105,255]],['hue',[80,60,99,255]],['saturation',[23,82,140,255]],['luminosity',[51,90,129,255]]];
+  const modes=normalOnly?[['multiply',[34,45,85,255]],['source-over',[117,58,117,255]]]:separable==='dodge-burn'?dodgeBurn:separable==='burn-dodge'?[...dodgeBurn].reverse():separable==='remaining'?[['darken',[39,58,117,255]],['lighten',[117,78,117,255]],['difference',[97,58,58,255]],['exclusion',[106,85,122,255]],['soft-light',[55,59,114,255]]]:separable==='contrast'?[['overlay',[49,51,112,255]],['hard-light',[96,51,112,255]]]:separable?[['multiply',[34,45,85,255]],['screen',[121,91,148,255]]]:[['color',[105,46,105,255]],['hue',[80,60,99,255]],['saturation',[23,82,140,255]],['luminosity',[51,90,129,255]]];
   const [previousMode,previousPreview]=modes.at(-2),[finalMode,finalPreview]=modes.at(-1);
   const run=fn=>evaluate(client,'('+fn.toString()+')()');
   const pixels=words=>createPixelBuffer({width:2,height:2,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(Array.from({length:4},()=>words).flat())});
   const bottom=[1000,2000,3000,65535], top=[50000,10000,30000,65535], outer=[10000,20000,30000,65535];
   const fixture=encodePsd({width:2,height:2,bitsPerChannel:16,colorMode:3,
-    groups:[{key:'g',name:'RGB16 group modes',blendMode:'source-over',opacity:128/255,visible:true}],
-    layers:[{groupKey:'g',name:'RGB16 Group Modes top',x:0,y:0,width:2,height:2,pixelBuffer:pixels(top),blendMode:'source-over',opacity:1,visible:true},
+    groups:[{key:'g',name:'RGB16 group modes',blendMode:'source-over',opacity:128/255,visible:true},
+      ...(nested?[{key:'h',parentKey:'g',name:'RGB16 inner folder',blendMode:'source-over',opacity:1,visible:true}]:[])],
+    layers:[{groupKey:nested?'h':'g',name:'RGB16 Group Modes top',x:0,y:0,width:2,height:2,pixelBuffer:pixels(top),blendMode:'source-over',opacity:1,visible:true},
       {groupKey:'g',name:'RGB16 Group Modes base',x:0,y:0,width:2,height:2,pixelBuffer:pixels(bottom),blendMode:'source-over',opacity:1,visible:true},
       {name:'RGB16 Group Modes outer',x:0,y:0,width:2,height:2,pixelBuffer:pixels(outer),blendMode:'source-over',opacity:1,visible:true}],
     compositePixelBuffer:pixels(top)});
@@ -86,7 +90,8 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
     const project=await saved();
     const group=project.groups.find(g=>g.name==='RGB16 group modes');
     assert(group?.blendMode===finalMode&&Math.abs(group.opacity-.5)<1e-6,'saved native group opacity');
-    assert(project.layers.filter(l=>l.groupId===group.id).length===2,'saved group membership');
+    assert(project.layers.filter(l=>l.groupId===group.id).length===(nested?1:2),'saved group membership');
+    if(nested){const inner=project.groups.find(g=>g.name==='RGB16 inner folder');assert(inner?.parentGroupId===group.id&&project.layers.find(l=>l.name==='RGB16 Group Modes top')?.groupId===inner.id,'saved nested hierarchy');}
     for(const [name,expected,blendMode] of [['RGB16 Group Modes top',top,'source-over'],['RGB16 Group Modes base',bottom,'source-over']]){
       const l=project.layers.find(x=>x.name===name);
       assert(l?.blendMode===blendMode&&l.highDepthSource?.bitsPerChannel===16,'saved '+name+' mode and depth');
@@ -117,10 +122,12 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
       const bytes=Uint8Array.from(Buffer.from(exported.encoded,'base64'));
       const parsed=await decodePsd(bytes,{maxPixels:64,maxLayers:8});
       assert(parsed.version===version&&parsed.bitsPerChannel===16&&parsed.layers.length===3,format+' native layered structure');
-      assert(parsed.groups[0]?.blendMode===finalMode&&Math.abs(parsed.groups[0].opacity-128/255)<1e-9,format+' editable group mode and encoded opacity');
+      const parsedOuter=parsed.groups.find(g=>g.name==='RGB16 group modes');
+      assert(parsedOuter?.blendMode===finalMode&&Math.abs(parsedOuter.opacity-128/255)<1e-9,format+' editable group mode and encoded opacity');
+      if(nested){const inner=parsed.groups.find(g=>g.name==='RGB16 inner folder');assert(inner?.parentKey===parsedOuter.key&&inner.blendMode==='source-over',format+' editable nested hierarchy');}
       const words=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-34,34);
       // PSB is exported after PSD reimport: folder opacity is now the PSD byte 128/255.
-      const expected=[0,...(separable==='normal-only'?(version===1?[30000,15000,30000,65535]:[30078,14980,30000,65535]):separable==='dodge-burn'?(version===1?[5000,10000,15000,65535]:[4980,9961,14941,65535]):separable==='burn-dodge'?(version===1?[26093,21801,42664,65535]:[26156,21808,42713,65535]):separable==='remaining'?(version===1?[14053,15172,29313,65535]:[14069,15153,29310,65535]):separable==='contrast'?(version===1?[24603,13052,28733,65535]:[24660,13025,28728,65535]):separable?(version===1?[31185,23474,38133,65535]:[31268,23488,38165,65535]):(version===1?[13050,23050,33050,65535]:[13062,23062,33062,65535])).flatMap(v=>[v,v,v,v])];
+      const expected=[0,...(normalOnly?(version===1?[30000,15000,30000,65535]:[30078,14980,30000,65535]):separable==='dodge-burn'?(version===1?[5000,10000,15000,65535]:[4980,9961,14941,65535]):separable==='burn-dodge'?(version===1?[26093,21801,42664,65535]:[26156,21808,42713,65535]):separable==='remaining'?(version===1?[14053,15172,29313,65535]:[14069,15153,29310,65535]):separable==='contrast'?(version===1?[24603,13052,28733,65535]:[24660,13025,28728,65535]):separable?(version===1?[31185,23474,38133,65535]:[31268,23488,38165,65535]):(version===1?[13050,23050,33050,65535]:[13062,23062,33062,65535])).flatMap(v=>[v,v,v,v])];
       assert(expected.every((v,i)=>words.getUint16(i*2,false)===v),format+' exact raw composite plane words');
       for(const [name,expectedWords,blend] of [['RGB16 Group Modes top',top,'source-over'],['RGB16 Group Modes base',bottom,'source-over']]){
         const layer=parsed.layers.find(l=>l.name===name);
@@ -134,7 +141,7 @@ async function verifyGroupModesUi(client, {evaluate,waitFor,assert}, separable) 
       await waitFor(format+' native reimport preview',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent?.startsWith('PSD/PSB импортирован')")&&await preview(finalPreview),16000);
       assert(await selectTop(),format+' select reimported top');
       await waitFor(format+' reimported editable final mode',async()=>(await value()).includes(finalMode),12000);
-      console.log(format.toUpperCase()+' RGB16 Group Modes exact merged and editable native words, UI import/export, History, ZPE PASS');
+      console.log(format.toUpperCase()+' RGB16 '+(nested?'Nested Normal':'Group Modes')+' exact merged and editable native words, UI import/export, History, ZPE PASS');
     }
   } finally {
     await run(()=>{const state=window.__rgb16GroupModesCapture;if(state){URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16GroupModesCapture;}return true;});
