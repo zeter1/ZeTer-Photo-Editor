@@ -341,3 +341,55 @@ test('typed Color Dodge and Burn preserve extreme backdrop before source singula
     assert.deepEqual([...base.data],b);assert.deepEqual([...source.data],s);
   }
 });
+
+test('Normal-only RGB16 folder exports exact native merged words without non-separable trigger',async()=>{
+  for(const [opacity,visible,expected] of [[.5,true,[30000,15000,30000,65535]],[0,true,[10000,20000,30000,65535]],[1,false,[10000,20000,30000,65535]]]){
+    const doc=make();
+    doc.groups[0].opacity=opacity;doc.groups[0].visible=visible;
+    doc.layers=[layer('outer',[10000,20000,30000,65535]),layer('top',[50000,10000,30000,65535],'g')];
+    const before=JSON.stringify(doc);
+    const out=await controller().prepareDocument(doc);
+    assert.equal(out.composite,null);
+    assert.deepEqual([...out.compositePixelBuffer.data],expected);
+    for(const encode of [encodePsd,encodePsb]){
+      const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+      const words=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10);
+      assert.deepEqual([0,2,4,6,8].map(i=>words.getUint16(i,false)),[0,...expected]);
+      const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+      assert.equal(parsed.groups[0].blendMode,'source-over');
+      assert.deepEqual([...parsed.layers.find(l=>l.name==='top').pixelBuffer.data],[50000,10000,30000,65535]);
+    }
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
+
+test('Normal-only native group uses prepared mask and straight alpha once',async()=>{
+  const maskController=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
+    createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
+    renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
+  }});
+  const b=[10001,20003,30005,32768],f=[50009,10011,30013,40015];
+  const doc=make();doc.groups[0].mask={enabled:true,invert:true,density:.5};
+  doc.layers=[layer('outer',b),layer('top',f,'g')];
+  const ab=b[3]/65535,as=f[3]/65535*.5*128/255,ao=as+ab*(1-as);
+  const expected=b.slice(0,3).map((v,i)=>Math.round((ab*(1-as)*v+as*f[i])/ao)).concat(Math.round(65535*ao));
+  const before=JSON.stringify(doc),out=await maskController.prepareDocument(doc);
+  assert.deepEqual([...out.compositePixelBuffer.data],expected);
+  assert.equal(out.groups[0].mask.pixels[3],128);assert.equal(JSON.stringify(doc),before);
+});
+
+test('Normal-only eligibility preserves explicit legacy fallback for unsupported precision or topology',async()=>{
+  for(const change of [d=>d.colorProfile={kind:'icc'},d=>d.groups.push({id:'other',name:'other',blendMode:'source-over',opacity:1,visible:true})]){
+    const doc=make();doc.layers=[layer('outer',[10000,20000,30000,65535]),layer('top',[50000,10000,30000,65535],'g')];change(doc);
+    const before=JSON.stringify(doc);let renders=0;
+    const fallback=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
+      createCanvas(){return {width:1,height:1,getContext(){return {getImageData(){return {data:Uint8ClampedArray.of(117,58,117,255)};}};}};},
+      renderLayer(){throw Error('unexpected layer rasterization');},renderDocument(){renders++;}
+    }});
+    const out=await fallback.prepareDocument(doc);
+    assert.equal(renders,1);assert.equal(out.compositePixelBuffer,null);
+    assert.equal(out.bitsPerChannel,16);assert.ok(out.warnings.some(w=>w.includes('8-bit Canvas fallback')));
+    assert.deepEqual([...out.layers.find(l=>l.name==='top').pixelBuffer.data],[50000,10000,30000,65535]);
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
