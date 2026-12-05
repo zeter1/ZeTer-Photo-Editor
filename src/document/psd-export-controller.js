@@ -342,7 +342,7 @@ export function createPsdExportController({
     const separableFolderRequested=(exportDoc.groups||[]).some(group=>exactSeparableFolderModes.includes(group.blendMode));
     const requiresExactNative=hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested);
     const isolatedRgb16Group=nativeRgb16IsolatedGroup(exportDoc);
-    const nativeExactRgb16 = requiresExactNative && (!(exportDoc.groups||[]).length || isolatedRgb16Group) &&
+    const nativeExactRgb16 = (requiresExactNative || (hasNativePrecision && isolatedRgb16Group)) && (!(exportDoc.groups||[]).length || isolatedRgb16Group) &&
       exportDoc.colorProfile?.kind!=='icc' && exportDoc.layers.every(layer=>{
         if((layer.groupId && layer.groupId!==isolatedRgb16Group?.id) || layer.clipping || (layer.vectorMask?.enabled!==false && layer.vectorMask?.subpaths?.length)) return false;
         const source=nativeHighDepthPsdSource(layer);

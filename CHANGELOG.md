@@ -1,4 +1,8 @@
-## 1.47.46 — текущая версия: Native RGB16 isolated Color Dodge/Burn (2026-11-24)
+## 1.47.47 — текущая версия: Native RGB16 isolated Normal-only (2026-11-24)
+
+- Обычные изолированные RGB16 raster-группы с поддерживаемой геометрией сохраняют native merged composite PSD/PSB без необходимости специальных blend modes. Остальные комбинации сохраняют прежнюю политику явных предупреждений/отказа.
+
+## 1.47.46 — Native RGB16 isolated Color Dodge/Burn (2026-11-24)
 
 - Исправлены граничные значения Color Dodge/Burn; нативный RGB16 экспорт изолированных групп PSD/PSB без Canvas8 fallback.
 
