@@ -200,51 +200,70 @@ export function createPsdExportController({
   }
   
   const exactSeparableFolderModes = ['multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'];
-  // Bounded topology: one root isolated folder with contiguous raster children.
-  // Keep pass-through, nested and unsupported group modes outside this native contract.
+  // Bounded topology: one root isolated folder, or exactly two nested Normal folders.
+  // Every subtree must occupy a contiguous interval in bottom-to-top layer order.
   function nativeRgb16IsolatedGroup(exportDoc){
     const groups=exportDoc.groups||[];
-    if(groups.length!==1)return null;
-    const group=groups[0];
+    if(groups.length!==1&&groups.length!==2)return null;
+    const roots=groups.filter(group=>!group.parentGroupId);
+    if(roots.length!==1)return null;
+    const root=roots[0], child=groups.length===2?groups.find(group=>group!==root):null;
     const modes=['source-over',...exactSeparableFolderModes,'color','hue','saturation','luminosity'];
-    if(!group.id||group.parentGroupId||!modes.includes(group.blendMode)||group.clipping||
-      (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length))return null;
-    const members=exportDoc.layers.map((layer,index)=>layer.groupId===group.id?index:-1).filter(index=>index>=0);
-    if(!members.length||members.at(-1)-members[0]+1!==members.length)return null;
-    if(exportDoc.layers.some(layer=>(layer.groupId&&layer.groupId!==group.id)||!modes.includes(layer.blendMode||'source-over')))return null;
-    // Root and isolated group Uint16 RGBA surfaces plus prepared RGBA8 group mask.
-    const bytes=exportDoc.width*exportDoc.height*(group.mask?20:16);
+    if(groups.some(group=>!group.id||!modes.includes(group.blendMode)||group.clipping||
+      (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
+    // Two levels deliberately allow only Normal on both folders and their raster layers.
+    if(child&&(child.id===root.id||child.parentGroupId!==root.id||
+      groups.some(group=>group.blendMode!=='source-over')||
+      exportDoc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over')))return null;
+    const ids=new Set(groups.map(group=>group.id));
+    if(exportDoc.layers.some(layer=>(layer.groupId&&!ids.has(layer.groupId))||!modes.includes(layer.blendMode||'source-over')))return null;
+    const contiguous=members=>members.length>0&&members.at(-1)-members[0]+1===members.length;
+    const members=exportDoc.layers.map((layer,index)=>ids.has(layer.groupId)?index:-1).filter(index=>index>=0);
+    if(!contiguous(members))return null;
+    if(child&&!contiguous(exportDoc.layers.map((layer,index)=>layer.groupId===child.id?index:-1).filter(index=>index>=0)))return null;
+    // Root plus each isolated Uint16 RGBA surface, and each prepared RGBA8 folder mask.
+    const bytes=exportDoc.width*exportDoc.height*(8*(groups.length+1)+4*groups.filter(group=>group.mask).length);
     if(!Number.isSafeInteger(bytes)||bytes>MAX_HIGH_DEPTH_COMPOSITE_BYTES)return null;
-    return group;
+    return {root,child,ids};
   }
 
-  function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,group,exportGroups){
+  function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,plan,exportGroups){
     const background=highDepthCompositeBackground(exportDoc);
     if(background.reason)throw new Error(background.reason);
-    const root=[],children=[];
-    const groupMetadata=exportGroups.find(entry=>entry.key===group.id);
-    if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
-    const groupVisible=group.visible!==false&&Number(group.opacity??1)>0;
-    let insertAt=-1;
-    for(let i=0;i<planned.length;i++){
-      const item=planned[i], exported=prepared[i], layer=item.layer;
-      const inGroup=layer.groupId===group.id;
-      if(inGroup&&insertAt<0)insertAt=root.length;
-      if(layer.visible===false||Number(layer.opacity??1)<=0||(inGroup&&!groupVisible))continue;
-      if(!item.nativePixelBuffer)throw new Error('Native RGB16 isolated group source unavailable');
-      (inGroup?children:root).push({
-        buffer:item.nativePixelBuffer,x:item.bounds.x,y:item.bounds.y,
-        opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
-        maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null,
-      });
-    }
+    const metadata=new Map(exportGroups.map(group=>[group.key,group]));
     const options={bitsPerChannel:16,colorSpace:'srgb',maxBytes:MAX_HIGH_DEPTH_COMPOSITE_BYTES};
-    if(groupVisible&&children.length){
-      const isolated=compositePixelBufferLayers(exportDoc.width,exportDoc.height,children,options);
-      root.splice(insertAt,0,{buffer:isolated,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
-        maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null});
-    }
-    return compositePixelBufferLayers(exportDoc.width,exportDoc.height,root,{...options,background:background.background});
+    const build=parent=>{
+      const entries=[];
+      const nested=parent===null?plan.root:parent===plan.root?plan.child:null;
+      let inserted=false;
+      for(let i=0;i<planned.length;i++){
+        const item=planned[i], exported=prepared[i], layer=item.layer;
+        const layerGroupId=layer.groupId||null;
+        const inNested=nested&&(layerGroupId===nested.id||
+          (nested===plan.root&&plan.child&&layerGroupId===plan.child.id));
+        if(inNested){
+          if(!inserted){
+            inserted=true;
+            const groupMetadata=metadata.get(nested.id);
+            if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
+            if(groupMetadata.visible!==false&&groupMetadata.opacity>0){
+              const isolated=build(nested);
+              if(isolated)entries.push({buffer:isolated,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
+                maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null});
+            }
+          }
+          continue;
+        }
+        if(layerGroupId!==(parent?.id||null)||layer.visible===false||Number(layer.opacity??1)<=0)continue;
+        if(!item.nativePixelBuffer)throw new Error('Native RGB16 isolated group source unavailable');
+        entries.push({buffer:item.nativePixelBuffer,x:item.bounds.x,y:item.bounds.y,
+          opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
+          maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null});
+      }
+      if(parent&&!entries.length)return null;
+      return compositePixelBufferLayers(exportDoc.width,exportDoc.height,entries,parent?options:{...options,background:background.background});
+    };
+    return build(null);
   }
 
   function buildHighDepthComposite(exportDoc,planned,prepared,bitsPerChannel,hasAdjustmentLayers,warnings){
@@ -344,7 +363,7 @@ export function createPsdExportController({
     const isolatedRgb16Group=nativeRgb16IsolatedGroup(exportDoc);
     const nativeExactRgb16 = (requiresExactNative || (hasNativePrecision && isolatedRgb16Group)) && (!(exportDoc.groups||[]).length || isolatedRgb16Group) &&
       exportDoc.colorProfile?.kind!=='icc' && exportDoc.layers.every(layer=>{
-        if((layer.groupId && layer.groupId!==isolatedRgb16Group?.id) || layer.clipping || (layer.vectorMask?.enabled!==false && layer.vectorMask?.subpaths?.length)) return false;
+        if((layer.groupId && !isolatedRgb16Group?.ids.has(layer.groupId)) || layer.clipping || (layer.vectorMask?.enabled!==false && layer.vectorMask?.subpaths?.length)) return false;
         const source=nativeHighDepthPsdSource(layer);
         if(!(source?.model==='rgb' && source.bitsPerChannel===16 && String(source.colorSpace).toLowerCase()==='srgb'))return false;
         nativeExactBuffers.set(layer,source);

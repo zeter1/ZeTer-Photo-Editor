@@ -393,3 +393,91 @@ test('Normal-only eligibility preserves explicit legacy fallback for unsupported
     assert.equal(JSON.stringify(doc),before);
   }
 });
+
+test('two-level Normal isolated RGB16 folder retains native samples and ordered editable PSD/PSB hierarchy',async()=>{
+  const doc=make();
+  doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:'source-over',visible:true,opacity:.5});
+  doc.layers=[layer('root',[10000,20000,30000,65535]),layer('outer base',[20000,30000,40000,65535],'g'),
+    layer('inner top',[60000,10000,20000,65535],'inner'),layer('outer top',[40000,40000,40000,65535],'g')];
+  doc.layers[3].opacity=.25;
+  // Inner over outer base: [40000,20000,30000]; outer top 25% -> [40000,25000,32500];
+  // Outer 50% over root -> [25000,22500,31250].
+  const expected=[25000,22500,31250,65535],before=JSON.stringify(doc);
+  const out=await controller().prepareDocument(doc);
+  assert.equal(out.composite,null);
+  assert.deepEqual([...out.compositePixelBuffer.data],expected);
+  for(const encode of [encodePsd,encodePsb]){
+    const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+    const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10);
+    assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected]);
+    const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+    const outer=parsed.groups.find(g=>g.name==='g'),inner=parsed.groups.find(g=>g.name==='inner');
+    assert.ok(outer&&inner);assert.equal(inner.parentKey,outer.key);
+    assert.deepEqual([...parsed.layers.find(l=>l.name==='inner top').pixelBuffer.data],[60000,10000,20000,65535]);
+  }
+  assert.equal(JSON.stringify(doc),before);
+});
+
+test('nested Normal RGB16 masks and partial straight alpha are applied once at each group boundary',async()=>{
+  const maskController=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
+    createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
+    renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
+  }});
+  const root=[10001,20003,30005,32768],outer=[20007,30009,40011,40015],inner=[60013,10017,20019,50021];
+  const normalOver=(b,s,coverage)=>{
+    const ab=b[3]/65535,as=s[3]/65535*coverage,ao=as+ab*(1-as);
+    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as)/ao)).concat(Math.round(ao*65535));
+  };
+  for(const [innerVisible,innerOpacity,outerVisible,outerOpacity] of [[true,.5,true,.5],[false,.5,true,.5],[true,0,true,.5],[true,.5,false,.5],[true,.5,true,0]]){
+    const doc=make();
+    Object.assign(doc.groups[0],{visible:outerVisible,opacity:outerOpacity,mask:{enabled:true,invert:true,density:.5}});
+    doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:'source-over',visible:innerVisible,opacity:innerOpacity,mask:{enabled:true,invert:true,density:.25}});
+    doc.layers=[layer('root',root),layer('outer base',outer,'g'),layer('inner top',inner,'inner')];
+    const before=JSON.stringify(doc),out=await maskController.prepareDocument(doc);
+    const inGroup=innerVisible&&innerOpacity?normalOver(outer,inner,innerOpacity*191/255):outer;
+    const expected=outerVisible&&outerOpacity?normalOver(root,inGroup,outerOpacity*128/255):root;
+    assert.deepEqual([...out.compositePixelBuffer.data],expected);
+    assert.equal(out.groups.find(g=>g.key==='g').mask.pixels[3],128);
+    assert.equal(out.groups.find(g=>g.key==='inner').mask.pixels[3],191);
+    for(const encode of [encodePsd,encodePsb]){
+      const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+      const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/65535;
+      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>Math.round(v*alpha+65535*(1-alpha))),expected[3]]);
+      const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+      assert.equal(parsed.groups.find(g=>g.name==='inner').mask.pixels[3],191);
+      assert.equal(parsed.groups.find(g=>g.name==='g').mask.pixels[3],128);
+    }
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
+
+test('nested RGB16 unsupported topology stays explicit and non-Normal native blends fail closed',async()=>{
+  const nested=()=>{
+    const doc=make();
+    doc.groups.push({id:'inner',name:'inner',parentGroupId:'g',blendMode:'source-over',visible:true,opacity:.5});
+    doc.layers=[layer('root',[10000,20000,30000,65535]),layer('outer base',[20000,30000,40000,65535],'g'),
+      layer('inner top',[60000,10000,20000,65535],'inner')];
+    return doc;
+  };
+  for(const change of [d=>d.groups[1].parentGroupId=null,d=>d.groups[1].blendMode='pass-through',
+    d=>d.layers.push(layer('outer top',[1,2,3,65535],'g'),layer('inner split',[4,5,6,65535],'inner')),
+    d=>d.layers.splice(2,0,layer('root split',[1,2,3,65535])),
+    d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over',visible:true,opacity:1}),
+    d=>d.layers[2].scaleX=2]){
+    const doc=nested();change(doc);doc.layers[1].blendMode='luminosity';
+    const before=JSON.stringify(doc);
+    await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
+    assert.equal(JSON.stringify(doc),before);
+  }
+  const doc=nested();
+  doc.groups[1].blendMode='pass-through';
+  const before=JSON.stringify(doc);
+  const fallback=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
+    createCanvas(){return {width:1,height:1,getContext(){return {getImageData(){return {data:Uint8ClampedArray.of(117,58,117,255)};}};}};},
+    renderLayer(){throw Error('unexpected layer rasterization');},renderDocument(){}
+  }});
+  const out=await fallback.prepareDocument(doc);
+  assert.equal(out.compositePixelBuffer,null);assert.equal(out.bitsPerChannel,16);
+  assert.ok(out.warnings.some(w=>w.includes('8-bit Canvas fallback')));
+  assert.equal(JSON.stringify(doc),before);
+});
