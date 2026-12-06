@@ -6,20 +6,21 @@ import {appendFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {findChrome,devtoolsUrl,describeControlTargetIdentities} from './browser-worker-control-smoke.mjs';
+import {findChrome,devtoolsUrl,describeControlTargetIdentities,probePageHeldWorkerNonce} from './browser-worker-control-smoke.mjs';
 
 const out=process.argv[2];
 const pageFirst=process.argv[3]==='--page-first';
-if(!out||(process.argv.length!==3&&!(process.argv.length===4&&pageFirst)))throw Error('usage: node tools/browser-worker-held-diagnostic.mjs NEW_LOG.jsonl [--page-first]');
+const pageCandidate=process.argv[3]==='--page-candidate';
+if(!out||(process.argv.length!==3&&!(process.argv.length===4&&(pageFirst||pageCandidate))))throw Error('usage: node tools/browser-worker-held-diagnostic.mjs NEW_LOG.jsonl [--page-first|--page-candidate]');
 writeFileSync(out,'',{flag:'wx'});
 const log=(phase,data={})=>{const line=JSON.stringify({phase,...data});appendFileSync(out,line+'\n');console.log(line);};
-log('diagnostic-order',{order:pageFirst?'page-first':'browser-first'});
+log('diagnostic-order',{order:pageCandidate?'page-candidate':pageFirst?'page-first':'browser-first'});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const workerTypes=new Set(['worker','service_worker','shared_worker']);
 function fail(kind){return Object.assign(Error(kind),{kind});}
 class Wire {
   constructor(ws,route){
-    this.ws=ws;this.route=route;this.seq=0;this.pending=new Map();this.contexts=new Map();this.attached=[];
+    this.ws=ws;this.route=route;this.seq=0;this.pending=new Map();this.contexts=new Map();this.attached=[];this.listeners=new Set();
     ws.addEventListener('message',e=>{
       const m=JSON.parse(String(e.data));
       if(m.method==='Runtime.executionContextCreated'){
@@ -39,7 +40,7 @@ class Wire {
         const entry={sessionId,id:targetInfo.targetId,type:targetInfo.type,parentSession:m.sessionId??null};
         this.attached.push(entry);log('attached-event',{route,...entry});
       }
-      const p=this.pending.get(m.id);if(!p)return;
+      const p=this.pending.get(m.id);if(!p){if(typeof m.method==='string')for(const listener of this.listeners)listener(m);return;}
       this.pending.delete(m.id);clearTimeout(p.timer);
       const actual=m.sessionId??null;
       log('response',{route,method:p.method,expectedSession:p.session,actualSession:actual,protocolCode:m.error?.code??null});
@@ -67,7 +68,8 @@ class Wire {
       this.ws.send(JSON.stringify({id,method,params,...(session===null?{}:{sessionId:session})}));
     });
   }
-  close(){this.ws.close();}
+  onEvent(listener){this.listeners.add(listener);return ()=>this.listeners.delete(listener);}
+  close(){this.listeners.clear();this.ws.close();}
 }
 async function observe(wire,session,expression,label,extra={}){
   try{
@@ -174,12 +176,19 @@ try{
   }catch(e){log('page-route-failure',{kind:e.kind??'unknown'});}
   finally{try{await page.send('Target.setAutoAttach',{autoAttach:false,waitForDebuggerOnStart:false,flatten:true});}catch(e){log('page-detach-failure',{kind:e.kind??'unknown'});}}
   }
-  if(pageFirst){await probePage();await probeBrowser();}else{await probeBrowser();await probePage();}
-  await census('before-terminate');
+  if(pageCandidate){
+    const result=await probePageHeldWorkerNonce(page,infos,baseline,target.id,nonce);
+    log('page-candidate-result',result);
+    if(!result.complete||!result.ownedId)throw fail('page-candidate-unresolved');
+    nonceIds.add(result.ownedId);
+  }else if(pageFirst){await probePage();await probeBrowser();}else{await probeBrowser();await probePage();}
+  const before=await census('before-terminate');
+  if(pageCandidate&&(!before||![...nonceIds].every(id=>before.some(t=>t.targetId===id))))throw fail('page-candidate-live-missing');
   const terminated=await observe(page,null,'(()=>{window.__held.w.terminate();URL.revokeObjectURL(window.__held.u);return true})()','terminate-request');
-  await census('immediate-after-terminate');
+  const after=await census('immediate-after-terminate');
   await pause(100);
-  await census('later-after-terminate');
+  const later=await census('later-after-terminate');
+  if(pageCandidate&&(!terminated||!after||!later||[after,later].some(s=>s.some(t=>nonceIds.has(t.targetId)))))throw fail('page-candidate-absence-unproven');
   log('diagnostic-result',{ack,terminateRequest:terminated,matchedIds:[...nonceIds],identity:nonceIds.size===1?'singleton-observed':'unknown',workerPidMapping:'unknown',acceptance:false});
 }catch(e){log('diagnostic-error',{kind:e.kind??'unknown'});process.exitCode=1;}
 finally{

@@ -134,6 +134,95 @@ export async function probeHeldWorkerNonce(root,infos,baseline,controllerId,nonc
     typeof context==='string'&&context.length>0?'controller-context':'unknown-context'};
 }
 
+// #289: use the controller page's scoped, flattened auto-attachment route.
+// A default evaluation alone is insufficient; resolve its actual execution
+// context and independently repeat the comparison in that same live session.
+// No URL, expression, nonce, or raw protocol error is exported.
+export async function probePageHeldWorkerNonce(page,infos,baseline,controllerId,nonce){
+  workerTargetsMatchBaseline(infos,baseline,controllerId);
+  assert(typeof nonce==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(nonce),
+    'invalid diagnostic nonce');
+  const context=infos.find(t=>t.targetId===controllerId).browserContextId;
+  const known=value=>typeof value==='string'&&value.length>0;
+  const fresh=infos.filter(t=>t.type==='worker'&&!baseline.has(t.targetId));
+  const candidates=fresh.filter(t=>t.browserContextId===context);
+  const scope=!known(context)||fresh.some(t=>!known(t.browserContextId))?'unknown-context':
+    candidates.length>8?'too-many':'controller-context';
+  const empty={scope,probes:[],matchedIds:[],ambiguous:false,autoAttachDisabled:false,complete:false,ownedId:null};
+  if(scope!=='controller-context'||!candidates.length)return empty;
+  const eligible=new Set(candidates.map(t=>t.targetId));
+  const attachments=new Map(),sessionOwners=new Map(),contexts=new Map(),detached=new Set();
+  let malformed=false,autoAttachDisabled=false,routeFailure=null;
+  const probes=[];
+  const unsubscribe=page.onEvent(m=>{
+    if(m.method==='Target.attachedToTarget'){
+      const {sessionId,targetInfo}=m.params??{};
+      const id=targetInfo?.targetId;
+      if(!eligible.has(id))return;
+      if(!known(sessionId)||targetInfo.type!=='worker'||(m.sessionId??null)!==null||
+        (known(targetInfo.browserContextId)&&targetInfo.browserContextId!==context)||
+        attachments.has(id)||sessionOwners.has(sessionId)){malformed=true;return;}
+      attachments.set(id,sessionId);sessionOwners.set(sessionId,id);contexts.set(sessionId,new Map());
+      return;
+    }
+    if(m.method==='Target.detachedFromTarget'&&sessionOwners.has(m.params?.sessionId)){
+      detached.add(m.params.sessionId);return;
+    }
+    const current=contexts.get(m.sessionId);
+    if(!current)return;
+    if(m.method==='Runtime.executionContextCreated'){
+      const c=m.params?.context;
+      if(!Number.isSafeInteger(c?.id)||!known(c.uniqueId)||current.has(c.id)||current.size>=8){
+        malformed=true;return;
+      }
+      current.set(c.id,c.uniqueId);
+    }else if(m.method==='Runtime.executionContextsCleared')current.clear();
+    else if(m.method==='Runtime.executionContextDestroyed')current.delete(m.params?.executionContextId);
+  });
+  const expression='(typeof DedicatedWorkerGlobalScope !== "undefined" && self instanceof DedicatedWorkerGlobalScope) ? self.__zpeHeldNonce === '+JSON.stringify(nonce)+' : null';
+  const boolean=async(session,extra={})=>{
+    const data=await page.send('Runtime.evaluate',{expression,returnByValue:true,...extra},session);
+    if(data?.exceptionDetails||data?.result?.type!=='boolean'||typeof data.result.value!=='boolean')
+      throw cdpError('protocol-error','non-boolean Worker evaluation');
+    return data.result.value;
+  };
+  try{
+    await page.send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true,
+      filter:[{type:'worker',exclude:false},{exclude:true}]});
+    for(const id of eligible){
+      let observation='unknown',stage='attach',failure=null;
+      const session=attachments.get(id);
+      try{
+        if(!session||malformed||detached.has(session))throw cdpError('protocol-error','invalid scoped attachment');
+        stage='evaluate';
+        const first=await boolean(session);
+        stage='runtime-enable';
+        await page.send('Runtime.enable',{},session);
+        const current=contexts.get(session);
+        if(current.size!==1)throw cdpError('protocol-error','ambiguous or missing Worker context');
+        const [[contextId,uniqueId]]=current;
+        stage='explicit-context';
+        const second=await boolean(session,{contextId});
+        if(first!==second||current.size!==1||current.get(contextId)!==uniqueId||detached.has(session)||malformed)
+          throw cdpError('protocol-error','inconsistent Worker context');
+        observation=second?'match':'mismatch';
+      }catch(error){failure={stage,kind:safeCdpFailure(error)};}
+      probes.push({id,observation,...(failure?{failure}:{})});
+    }
+  }catch(error){routeFailure=safeCdpFailure(error);}
+  finally{
+    try{await page.send('Target.setAutoAttach',{autoAttach:false,waitForDebuggerOnStart:false,flatten:true});
+      autoAttachDisabled=true;}
+    catch(error){routeFailure=safeCdpFailure(error);}
+    finally{unsubscribe();}
+  }
+  const matchedIds=probes.filter(p=>p.observation==='match').map(p=>p.id);
+  const complete=!malformed&&!routeFailure&&autoAttachDisabled&&probes.length===eligible.size&&
+    probes.every(p=>p.observation!=='unknown')&&matchedIds.length===1;
+  return {scope,probes,matchedIds,ambiguous:matchedIds.length>1,autoAttachDisabled,complete,
+    ownedId:complete?matchedIds[0]:null,...(routeFailure?{routeFailure}:{})};
+}
+
 export function validateIndependentWorkerControlEvidence(e){
   assert(e?.kind==='zpe-independent-chromium-worker-control-v1' && e.schemaVersion===1,
     'unknown artifact schema');
@@ -261,10 +350,10 @@ function safeCdpFailure(error){
 }
 class CDP{
   constructor(ws){
-    this.ws=ws;this.next=1;this.pending=new Map();
+    this.ws=ws;this.next=1;this.pending=new Map();this.listeners=new Set();
     ws.addEventListener('message',event=>{
       const msg=JSON.parse(String(event.data)),item=this.pending.get(msg.id);
-      if(!item)return;
+      if(!item){if(typeof msg.method==='string')for(const listener of this.listeners)listener(msg);return;}
       this.pending.delete(msg.id);clearTimeout(item.timer);
       if((msg.sessionId??null)!==item.sessionId)item.reject(cdpError('session-mismatch','CDP response session mismatch'));
       else if(msg.error)item.reject(cdpError('protocol-error',msg.error.message));
@@ -294,7 +383,8 @@ class CDP{
       this.ws.send(JSON.stringify({id,method,params,...(sessionId===null?{}:{sessionId})}));
     });
   }
-  close(){this.ws.close();}
+  onEvent(listener){this.listeners.add(listener);return ()=>this.listeners.delete(listener);}
+  close(){this.listeners.clear();this.ws.close();}
 }
 async function evalPage(page,expression){
   const data=await page.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
@@ -388,7 +478,8 @@ async function runControl(){
     async function atBaseline(){
       const infos=await getDiagnosticTargets(heldScriptUrl===null?
         'waiting-for-short-baseline':'waiting-for-held-baseline');
-      return workerTargetsMatchBaseline(infos,baselineIds,target.id);
+      return workerTargetsMatchBaseline(infos,baselineIds,target.id)&&
+        !infos.some(t=>nonceMatchedIds.has(t.targetId));
     }
     // A self-closing Worker may remain listed by CDP long after the message and
     // terminate() acknowledge. Isolate this ephemeral control in a disposable
@@ -433,9 +524,9 @@ async function runControl(){
     gap.noteMissingSnapshot('gap-injected');
     console.log('ZPE289 '+JSON.stringify({phase:'gap-injected',snapshot:'deliberately-skipped'}));
     const heldNonce=randomUUID();
-    const heldScript='self.__zpeHeldNonce='+JSON.stringify(heldNonce)+';self.payload=new Uint8Array(8*1024*1024);for(let i=0;i<self.payload.length;i+=4096)self.payload[i]=1;self.postMessage(1);setInterval(()=>{},1000)';
-    heldScriptUrl=await evalPage(page,'(() => {window.__zpeControl={longReady:false};const s='+JSON.stringify(heldScript)+';const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"}));const w=new Worker(u);window.__zpeControl.longWorker=w;window.__zpeControl.longUrl=u;w.onmessage=()=>{window.__zpeControl.longReady=true};return u})()');
-    await until('live Worker acknowledgement',()=>evalPage(page,'window.__zpeControl?.longReady===true'));
+    const heldScript='self.__zpeHeldNonce='+JSON.stringify(heldNonce)+';self.payload=new Uint8Array(8*1024*1024);for(let i=0;i<self.payload.length;i+=4096)self.payload[i]=1;self.postMessage(self.__zpeHeldNonce);setInterval(()=>{},1000)';
+    heldScriptUrl=await evalPage(page,'(() => {window.__zpeControl={longReady:false};const s='+JSON.stringify(heldScript)+';const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"}));const w=new Worker(u);window.__zpeControl.longWorker=w;window.__zpeControl.longUrl=u;w.onmessage=e=>{window.__zpeControl.longReady=e.data};return u})()');
+    await until('live Worker acknowledgement',()=>evalPage(page,'window.__zpeControl?.longReady==='+JSON.stringify(heldNonce)));
     await until('live real CDP Worker target',async()=>{
       const infos=await getDiagnosticTargets('waiting-for-live');
       return infos.some(t=>workerTypes.has(t.type) && !baselineIds.has(t.targetId));
@@ -444,9 +535,10 @@ async function runControl(){
     samplePhase='control-worker-live';
     await sampler.snapshot('control-worker-live');
     const heldProbeTargets=await getDiagnosticTargets('before-held-terminate');
-    const nonceProbe=await probeHeldWorkerNonce(root,heldProbeTargets,baselineIds,target.id,heldNonce);
+    const nonceProbe=await probePageHeldWorkerNonce(page,heldProbeTargets,baselineIds,target.id,heldNonce);
     for(const id of nonceProbe.matchedIds)nonceMatchedIds.add(id);
-    console.log('ZPE289 '+JSON.stringify({phase:'held-nonce-probe',...nonceProbe}));
+    console.log('ZPE289 '+JSON.stringify({phase:'held-nonce-probe',route:'page-auto-attach',...nonceProbe}));
+    assert(nonceProbe.complete&&nonceProbe.ownedId!==null,'owned held Worker identity unresolved');
     await evalPage(page,'(() => {window.__zpeControl.longWorker.terminate();URL.revokeObjectURL(window.__zpeControl.longUrl);return true})()');
     await until('terminated target absent from CDP',atBaseline);
     samplePhase='control-worker-gone';

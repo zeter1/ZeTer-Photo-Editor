@@ -289,6 +289,7 @@ jobs:
           status=0
           node tools/browser-worker-held-diagnostic.mjs "$RUNNER_TEMP/zpe289-held-browser-first.jsonl" || status=1
           node tools/browser-worker-held-diagnostic.mjs "$RUNNER_TEMP/zpe289-held-page-first.jsonl" --page-first || status=1
+          node tools/browser-worker-held-diagnostic.mjs "$RUNNER_TEMP/zpe289-held-page-candidate.jsonl" --page-candidate || status=1
           for f in "$RUNNER_TEMP"/zpe289-held-*.jsonl; do
             if [ -f "$f" ]; then sha256sum "$f"; fi
           done
