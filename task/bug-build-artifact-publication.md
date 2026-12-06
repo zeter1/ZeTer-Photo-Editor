@@ -1,4 +1,8 @@
-# BUG-BUILD-ARTIFACT-PUBLICATION — P1 HIGH, IN PROGRESS
+# BUG-BUILD-ARTIFACT-PUBLICATION — P1 HIGH, ACCEPTED (bounded contract)
+
+2026-12-05 — [#117 ACCEPTED](https://github.com/zeter1/ZeTer-Photo-Editor/pull/117#issuecomment-7442586874), build-only, v1.49.0 unchanged; exact head da6354f30f511291baca508e4eeac490bf95524d, exact main 0af91a2d7ffa493480b738d0544cab6a5b1c89c6, local 2b0ee8822f073d14e2b00b7bed45d412bba68009, identical tree 2fa8d380b78948d510a3db7df737fa4cc3373581, Build 9278c18f427f2173. Exact-head and exact-main 13/13 SUCCESS; main Core https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47549709582 ; Independent https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/47549709571 . Four generated artifacts unchanged; rollback scope single writer, not crash-safe or atomic across readers. Local repeat full Chromium timeout documented separately, not attributed to #117.
+
+Repeated focused 20/20; real Windows sharing-lock EPERM rollback preserved all four old bytes and removed staging; combined publication/rollback/cleanup fault retained backup and all causes. Exact-main Linux 1915/1915 PASS, browser PASS. Windows repeat full Chromium exit 1 / 137.16 s, CDP Runtime.evaluate timeout after wide RGB16; CPU 93% then 99%, causal relation unproven, no timeout changes. Prior full local Chromium PASS 107.88 s on identical tree. No proven loss of user documents.
 
 Existing PR: https://github.com/zeter1/ZeTer-Photo-Editor/pull/117 (no duplicate). Accepted base 1.49.0 main c4e37e60c4fa8132f455194037fda7015eedbe95, tree 0aec341215684d7bcf7c4bc8b691eb34fec8230b; local equivalent 25a3389ff1cf960c959ffb7f5571234e791f845a. Prior PR head 40a5bb902a9847ad897a43a07448beb48489e5f7.
 

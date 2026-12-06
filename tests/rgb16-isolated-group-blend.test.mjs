@@ -926,7 +926,11 @@ test('independent RGB16 topology rejects malformed or out-of-scope plans before 
     d=>d.layers.push(layer('split',[1,2,3,65535],'a')),
     d=>d.groups.push({id:'c',blendMode:'source-over'}),
     d=>d.groups[1].blendMode='pass-through',
+    d=>d.groups[1].blendMode='darken',
+    d=>d.groups[0].blendMode='color',
     d=>d.layers[2].blendMode='multiply',
+    d=>d.layers[2].blendMode='overlay',
+    d=>d.layers[3].blendMode='hard-light',
     d=>d.layers[3].blendMode='luminosity',
     d=>d.layers[3].clipping=true,
     d=>{d.width=100000;d.height=100000;}
@@ -972,4 +976,74 @@ test('independent groups use partial straight alpha and prepared masks once, in 
     assert.deepEqual([...preview.data],expected);
     assert.equal(JSON.stringify(doc),before);
   }
+});
+
+test('independent RGB16 contrast group boundaries: ordered pairs, word oracle, PSD/PSB, typed preview',async()=>{
+  const M=65535;
+  const modes=['source-over','multiply','screen','overlay','hard-light'];
+  const blend=(b,s,m)=>{
+    switch(m){
+      case 'multiply':return b*s/M;
+      case 'screen':return b+s-b*s/M;
+      case 'overlay':return b<32768?2*b*s/M:M-2*(M-b)*(M-s)/M;
+      case 'hard-light':return s<32768?2*b*s/M:M-2*(M-b)*(M-s)/M;
+      default:return s;
+    }
+  };
+  const over=(b,s,m,k)=>{
+    const ab=b[3]/M,as=s[3]/M*k,ao=as+ab*(1-as);
+    if(!as)return b.slice();
+    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+blend(v,s[i],m)*ab*as)/ao)).concat(Math.round(ao*M));
+  };
+  const fixtures=[
+    {root:[32767,32768,65535,M],a:[32768,32767,0,M],mid:[10013,40015,20017,M],b:[0,M,32768,M],opaque:true},
+    {root:[19003,30007,40011,31001],a:[40013,20017,10019,41003],mid:[10021,40023,20025,51007],b:[50027,10029,30031,61009]},
+    {root:[0,0,0,0],a:[32767,32768,1,M],mid:[0,0,0,0],b:[M,0,M-1,51007],hidden:true},
+    {root:[0,M,32767,M],a:[M,0,32768,M],mid:[10013,40015,20017,M],b:[32768,32767,0,M],zero:true}
+  ];
+  const exporter=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
+    createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
+    renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}
+  }});
+  let exercised=0;
+  for(const aMode of modes)for(const bMode of modes){
+    if(![aMode,bMode].some(m=>m==='overlay'||m==='hard-light'))continue;
+    for(const f of fixtures){
+      const doc=independentGroups();
+      doc.layers=[layer('root',f.root),layer('a raster',f.a,'a'),layer('middle',f.mid),layer('b raster',f.b,'b')];
+      doc.layers[2].opacity=.5;
+      const aOpacity=f.opaque?1:.75,bOpacity=f.zero?0:f.opaque?1:.25;
+      Object.assign(doc.groups[0],{blendMode:aMode,opacity:aOpacity,visible:!f.hidden,...(f.opaque?{}:{mask:{enabled:true,invert:true,density:.5}})});
+      Object.assign(doc.groups[1],{blendMode:bMode,opacity:bOpacity});
+      doc.groups.reverse();
+      const empty=[0,0,0,0];
+      const root=over(empty,f.root,'source-over',1);
+      const a=over(empty,f.a,'source-over',1),b=over(empty,f.b,'source-over',1);
+      const expected=over(over(over(root,a,aMode,f.hidden?0:aOpacity*(f.opaque?1:128/255)),f.mid,'source-over',.5),b,bMode,bOpacity);
+      const before=JSON.stringify(doc),label=aMode+'/'+bMode+' '+JSON.stringify(f);
+      const out=await exporter.prepareDocument(doc);
+      assert.equal(out.composite,null,label);
+      assert.deepEqual([...out.compositePixelBuffer.data],expected,label);
+      const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:async item=>{
+        assert.equal(item.id,'a');return Uint8ClampedArray.of(255,255,255,128);
+      }});
+      assert.deepEqual([...preview.data],expected,'preview '+label);
+      for(const encode of [encodePsd,encodePsb]){
+        const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+        const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/M;
+        assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>alpha>0&&alpha<1?Math.round(v*alpha+M*(1-alpha)):v),expected[3]],label);
+        const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+        assert.equal(parsed.groups.length,2);
+        for(const [name,mode,words] of [['A',aMode,f.a],['B',bMode,f.b]]){
+          const group=parsed.groups.find(g=>g.name===name),raster=parsed.layers.find(l=>l.name===name.toLowerCase()+' raster');
+          assert.equal(group.blendMode,mode);assert.ok(!group.parentKey);
+          assert.equal(raster.groupKey,group.key);assert.equal(raster.blendMode,'source-over');
+          assert.deepEqual([...raster.pixelBuffer.data],words,label);
+        }
+      }
+      assert.equal(JSON.stringify(doc),before);
+      exercised++;
+    }
+  }
+  assert.equal(exercised,16*4);
 });

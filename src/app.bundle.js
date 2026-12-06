@@ -17632,8 +17632,8 @@ function nativeRgb16IsolatedGroup(exportDoc){
   const roots=groups.filter(group=>!group.parentGroupId);
   const independent=roots.length===2;
   if(!roots.length||(!independent&&groups.some(group=>group!==roots[0]&&group.parentGroupId!==roots[0].id)))return null;
-  // First independent-root slice: Normal/Multiply/Screen groups, Normal rasters.
-  if(independent&&groups.some(group=>!['source-over','multiply','screen'].includes(group.blendMode)))return null;
+  // Independent roots: bounded Normal/Multiply/Screen/Overlay/Hard Light groups, Normal rasters.
+  if(independent&&groups.some(group=>!['source-over','multiply','screen','overlay','hard-light'].includes(group.blendMode)))return null;
   const layerIds=new Set(ids);
   const intervals=new Map(groups.map(group=>[group.id,{first:-1,last:-1,count:0}]));
   for(let i=0;i<exportDoc.layers.length;i++){
