@@ -138,6 +138,32 @@ function verifyIdentity(identity){
   return {baseline, samples:[first,shortSample,liveSample,gone,finished],gapBefore,gapInjected,gapAfter};
 }
 
+// The OS summaries are observational metadata, not replayable raw PID/RSS
+// evidence. Permit only the sampler's known fields, including nested records;
+// otherwise unsupported attribution/peak/exit claims can hide inside a receipt.
+function verifyOsSummaryFields(p,l,rss){
+  const scalar=v=>v===null||typeof v==='string'||typeof v==='boolean'||Number.isFinite(v);
+  const fields=(obj,allowed,nested={})=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&
+    Object.entries(obj).every(([k,v])=>allowed.split(',').includes(k)&&
+      (Object.hasOwn(nested,k)?nested[k](v):scalar(v)));
+  const records=(allowed)=>v=>Array.isArray(v)&&v.every(item=>fields(item,allowed));
+  const coverage=v=>fields(v,'observedSamples,missingSamples,observedAtStart,observedAtFinish,firstObservedPhase,lastObservedPhase,observedAdjacentTransitions,unknownAdjacentTransitions,missingMilestonePhases,gaps',{
+    missingMilestonePhases:v=>Array.isArray(v)&&v.every(x=>typeof x==='string'),
+    gaps:records('missingSamples,firstMissingPhase,lastMissingPhase,previousObservedPhase,nextObservedPhase'),
+  });
+  const typeCounts=v=>v&&typeof v==='object'&&!Array.isArray(v)&&
+    Object.values(v).every(n=>Number.isSafeInteger(n)&&n>=0);
+  require(fields(p,'metric,snapshotCoverage,availability,unavailableReason,sampleCount,firstProcessCount,uniquePidsSeen,maxSampledPidCount,newPidObservations,missingPidObservations,maximumObservedTypes,milestones,workerPidMapping,limitations',{
+    snapshotCoverage:coverage,maximumObservedTypes:typeCounts,
+    milestones:records('phase,processCount,newlyObservedPids,missingPreviouslyObservedPids'),
+  })&&fields(l,'metric,availability,sampleCount,uniqueProcessIdentities,newIdentityObservations,missingIdentityObservations,reusedPidObservations,lastObservationPhase,lastSnapshotObserved,observedAtLastSnapshotCount,noLongerObservedAtLastSnapshotCount,provenExitCount,processes,milestones,workerPidMapping,limitations,snapshotCoverage,unavailableReason',{
+    snapshotCoverage:coverage,
+    processes:records('pid,starttimeTicks,type,firstSeenPhase,lastSeenPhase,samples,maxSampledRssBytes,maxObservedLifetimeHwmBytes,observedAtLastSnapshot'),
+    milestones:records('phase,processCount,newIdentityObservations,missingPreviouslyObservedIdentities,reusedPidObservations'),
+  })&&fields(rss,'metric,availability,unavailableReason,sampleCount,transientProcMissingSnapshots,baselineAggregateRssBytes,sampledMaxAggregateRssBytes,endAggregateRssBytes,sampledIncreaseBytes,maxObservedIndividualProcessHwmBytes'),
+  'unsupported OS summary fields or nested attribution');
+}
+
 export function validateWorkerControlEvidenceV2(e){
   require(keys(e,'kind,schemaVersion,origin,control,identity,memory,injectedGap,trueOperationPeakKnown,workerPidMapping,limitations')&&
     e.kind==='zpe-independent-chromium-worker-control-v2'&&e.schemaVersion===2&&
@@ -156,6 +182,8 @@ export function validateWorkerControlEvidenceV2(e){
   require(keys(r,'sampleCount,samplingTiming,browserWorkerTargets,chromiumProcessLifecycle,linuxProcessIdentity,linuxProcessRss')&&
     r.sampleCount===5,'complete five-snapshot sampler evidence required');
   validateBrowserSamplingTiming(r.samplingTiming,r.sampleCount);
+  require(r.samplingTiming.periodicSamples===0&&r.samplingTiming.pollsAttempted===0&&
+    r.samplingTiming.pollsSkippedBusy===0,'periodic polling contradicts the five explicit sampler boundaries');
   const replay=createBrowserWorkerTargetTracker(),gap=createBrowserWorkerTargetTracker();
   try{
     raw.samples.forEach((s,i)=>replay.observe(s.targets,samplePhases[i]));
@@ -167,6 +195,7 @@ export function validateWorkerControlEvidenceV2(e){
     'sampler census differs from replay');
   require(isDeepStrictEqual(e.injectedGap,gap.report()),'gap census differs from replay');
   const p=r.chromiumProcessLifecycle,l=r.linuxProcessIdentity;
+  verifyOsSummaryFields(p,l,r.linuxProcessRss);
   require(p?.workerPidMapping==='unknown'&&p.availability==='sampled'&&p.sampleCount===5&&
     l?.workerPidMapping==='unknown'&&l.provenExitCount===null&&['sampled','unavailable'].includes(l.availability)&&
     l.snapshotCoverage?.observedAtStart!==undefined&&['sampled','unavailable'].includes(r.linuxProcessRss?.availability),

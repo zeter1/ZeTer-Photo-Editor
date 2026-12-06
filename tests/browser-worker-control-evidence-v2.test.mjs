@@ -58,6 +58,21 @@ function fixture(){
 test('289 v2 replays actual sampler and gap census despite unrelated churn',async()=>{
   assert.equal(await verify(fixture()),true);
 });
+test('289 v2 refuses contradictory polling and unsupported nested OS claims',async()=>{
+  for(const [name,mutate] of [
+    ['periodic',e=>{e.memory.samplingTiming.periodicSamples=1;e.memory.samplingTiming.pollsAttempted=1;}],
+    ['attempted poll',e=>{e.memory.samplingTiming.pollsAttempted=1;e.memory.samplingTiming.pollsSkippedBusy=1;}],
+    ['Worker PID',e=>{e.memory.chromiumProcessLifecycle.workerPid=12345;}],
+    ['operation peak',e=>{e.memory.linuxProcessRss.operationPeakRssBytes=12345;}],
+    ['proven termination',e=>{e.memory.chromiumProcessLifecycle.provenWorkerTerminationCount=1;}],
+    ['nested process claim',e=>{e.memory.linuxProcessIdentity.processes=[{pid:12345,workerPid:12345}];}],
+    ['nested coverage claim',e=>{e.memory.linuxProcessIdentity.snapshotCoverage.provenWorkerTerminationCount=1;}],
+    ['nested milestone claim',e=>{e.memory.chromiumProcessLifecycle.milestones=[{phase:'finished',workerPid:12345}];}],
+  ]){
+    const e=fixture();mutate(e);
+    await assert.rejects(()=>verify(e),/003T Worker control v2|Browser sampling timing/,name);
+  }
+});
 test('289 v2 refuses old receipts and forged ownership, coverage, scope or acknowledgement',async()=>{
   const snap=(e,phase)=>e.identity.observations.find(s=>s.phase===phase);
   const mutations=[
