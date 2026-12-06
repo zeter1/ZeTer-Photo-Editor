@@ -916,7 +916,7 @@ test('two independent RGB16 isolated groups composite in layer order, preserve P
   }
 });
 test('independent RGB16 topology rejects malformed or out-of-scope plans before masks or Canvas',async()=>{
-  for(const mode of ['multiply','darken','lighten'])for(const change of [
+  for(const mode of ['multiply','darken','lighten','difference','exclusion'])for(const change of [
     d=>d.groups[1].id='a',
     d=>d.layers[2].id='a',
     d=>d.layers[2].id='root',
@@ -926,8 +926,8 @@ test('independent RGB16 topology rejects malformed or out-of-scope plans before 
     d=>d.layers.push(layer('split',[1,2,3,65535],'a')),
     d=>d.groups.push({id:'c',blendMode:'source-over'}),
     d=>d.groups[1].blendMode='pass-through',
-    d=>d.groups[1].blendMode='difference',
-    d=>d.groups[1].blendMode='exclusion',
+    d=>d.layers[3].blendMode='difference',
+    d=>d.layers[2].blendMode='exclusion',
     d=>d.groups[1].blendMode='soft-light',
     d=>d.groups[1].blendMode='color-dodge',
     d=>d.groups[1].blendMode='color-burn',
@@ -1045,7 +1045,7 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
     assert.equal(pos,extraEnd);
     records.push({name,rect,channels,key,opacity,visible,divider,sectionKey});
   }
-  const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite'};
+  const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite',difference:'diff',exclusion:'smud'};
   const names=[];
   for(const layer of [...doc.layers].reverse()){
     const group=doc.groups.find(g=>g.id===layer.groupId);
@@ -1101,6 +1101,8 @@ async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
       case 'hard-light':return s<32768?2*b*s/M:M-2*(M-b)*(M-s)/M;
       case 'darken':return b<s?b:s;
       case 'lighten':return b>s?b:s;
+      case 'difference':return Math.abs(b-s);
+      case 'exclusion':return b+s-2*b*s/M;
       default:return s;
     }
   };
@@ -1175,3 +1177,6 @@ test('independent RGB16 contrast group boundaries: ordered pairs, word oracle, P
   independentContrastModes,(a,b)=>[a,b].some(m=>m==='overlay'||m==='hard-light'),16));
 test('independent RGB16 Darken/Lighten group boundaries: ordered pairs, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
   [...independentContrastModes,'darken','lighten'],(a,b)=>[a,b].some(m=>m==='darken'||m==='lighten'),24));
+
+test('independent RGB16 Difference/Exclusion group boundaries: ordered pairs, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
+  [...independentContrastModes,'darken','lighten','difference','exclusion'],(a,b)=>[a,b].some(m=>m==='difference'||m==='exclusion'),32));

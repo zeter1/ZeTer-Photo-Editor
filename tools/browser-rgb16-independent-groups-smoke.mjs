@@ -4,7 +4,7 @@ import {encodePsd,decodePsd} from '../src/formats/psd.js';
 
 // Real file:// Chromium journey using a synthetic, non-8-bit-aligned RGB16 fixture.
 export async function verifyRgb16IndependentGroupsUi(client,harness){
-  for(const [aMode,bMode,edited] of [['multiply','screen'],['overlay','hard-light'],['hard-light','overlay'],['darken','lighten','A'],['lighten','darken','A'],['darken','lighten','B'],['lighten','darken','B']]){
+  for(const [aMode,bMode,edited] of [['multiply','screen'],['overlay','hard-light'],['hard-light','overlay'],['darken','lighten','A'],['lighten','darken','A'],['darken','lighten','B'],['lighten','darken','B'],['difference','exclusion','A'],['exclusion','difference','A'],['difference','exclusion','B'],['exclusion','difference','B']]){
     await verifyPair(client,harness,aMode,bMode,edited);
   }
 }
@@ -24,6 +24,8 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
       case 'hard-light':return s<32768?2*v*s/M:M-2*(M-v)*(M-s)/M;
       case 'darken':return v<s?v:s;
       case 'lighten':return v>s?v:s;
+      case 'difference':return Math.abs(v-s);
+      case 'exclusion':return v+s-2*v*s/M;
       default:return s;
     }
   };
