@@ -4,7 +4,7 @@ import {encodePsd,decodePsd} from '../src/formats/psd.js';
 
 // Real file:// Chromium journey using a synthetic, non-8-bit-aligned RGB16 fixture.
 export async function verifyRgb16IndependentGroupsUi(client,harness){
-  for(const [aMode,bMode,edited] of [['multiply','screen'],['overlay','hard-light'],['hard-light','overlay'],['darken','lighten','A'],['lighten','darken','A'],['darken','lighten','B'],['lighten','darken','B'],['difference','exclusion','A'],['exclusion','difference','A'],['difference','exclusion','B'],['exclusion','difference','B'],['soft-light','overlay','A'],['overlay','soft-light','B'],['soft-light','soft-light','A'],['soft-light','soft-light','B']]){
+  for(const [aMode,bMode,edited] of [['multiply','screen'],['overlay','hard-light'],['hard-light','overlay'],['darken','lighten','A'],['lighten','darken','A'],['darken','lighten','B'],['lighten','darken','B'],['difference','exclusion','A'],['exclusion','difference','A'],['difference','exclusion','B'],['exclusion','difference','B'],['soft-light','overlay','A'],['overlay','soft-light','B'],['soft-light','soft-light','A'],['soft-light','soft-light','B'],['color-dodge','color-burn','A'],['color-burn','color-dodge','B'],['color-burn','color-dodge','A'],['color-dodge','color-burn','B']]){
     await verifyPair(client,harness,aMode,bMode,edited);
   }
 }
@@ -13,10 +13,11 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
   const targetMode=edited==='A'?aMode:bMode;
   const run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
   const soft=[aMode,bMode].includes('soft-light');
-  const root=soft?[16383,16384,50005,65535]:[20001,30003,40005,65535];
-  const a=soft?[50007,60009,32767,65535]:[40007,20009,10011,65535];
-  const mid=soft?[1001,1003,20017,65535]:[10013,40015,20017,65535];
-  const b=soft?[50019,10021,32768,65535]:[50019,10021,30023,65535];
+  const dodgeBurn=[aMode,bMode].some(m=>m==='color-dodge'||m==='color-burn');
+  const root=dodgeBurn?[0,65535,1,65535]:soft?[16383,16384,50005,65535]:[20001,30003,40005,65535];
+  const a=dodgeBurn?[65535,0,65534,65535]:soft?[50007,60009,32767,65535]:[40007,20009,10011,65535];
+  const mid=dodgeBurn?[0,65535,1,65535]:soft?[1001,1003,20017,65535]:[10013,40015,20017,65535];
+  const b=dodgeBurn?[65535,0,65534,65535]:soft?[50019,10021,32768,65535]:[50019,10021,30023,65535];
   // PSD stores opacity as a byte. Use 128/255 throughout to avoid pretending
   // that a file round-trip preserves a non-representable 0.5 opacity.
   const blend=(v,s,mode)=>{
@@ -30,6 +31,8 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
       case 'lighten':return v>s?v:s;
       case 'difference':return Math.abs(v-s);
       case 'exclusion':return v+s-2*v*s/M;
+      case 'color-dodge':return v===0?0:s===M?M:Math.min(M,v*M/(M-s));
+      case 'color-burn':return v===M?M:s===0?0:Math.max(0,M-(M-v)*M/s);
       case 'soft-light':{
         if(2*s<=M)return v*v/M+2*s*v*(M-v)/(M*M);
         const d=4*v<=M?16*v**3/(M*M)-12*v*v/M+4*v:Math.sqrt(v*M);
