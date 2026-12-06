@@ -15,3 +15,6 @@ Build exit 0; four generated artifacts byte-identical; version 1.51.0 build ed19
 
 
 2026-12-06 — Integration checkpoint: #443 is now bounded ACCEPTED (https://github.com/zeter1/ZeTer-Photo-Editor/pull/443#issuecomment-7459676485). New base main 96e858b9a9e34006909c1b12c0751589065d1a96, tree b57b20c3a6a9c6807d88612c56b903a11be0b88d; local equivalent a89f9f79fd20a1594a3d5ca9dfe37453bb0ae446. Existing #444 branch integrated without rewriting history. Historical evidence above is for old base only; no new-head CI/merge acceptance claimed. Version stays 1.52.0 build ab294ddc543feeff; diagnostic-only. See task/NEXT.md for remaining gates.
+
+
+#444 ACCEPTED (bounded diagnostic reliability), v1.52.0 build ab294ddc543feeff; exact main 1ca89cc8bc8d738d9ae40cfb60cf29cd9b5a872a tree dcfa382dd30ee81c2c92a1be3c68bbb5c833022c. Core 47673552452 SUCCESS 12/12, 1946/1946, 11 Chromium journeys/22 roundtrips, real Worker control + CLI and bounded exact-main Worker ZIP audit PASS. Independent not triggered/not applicable (zero matching paths). [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/444#issuecomment-7460904457). No continuous absence, process-tree exit, real OS unconfirmed exit, peak or Worker-to-PID proof.
