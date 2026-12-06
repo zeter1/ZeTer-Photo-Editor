@@ -103,26 +103,31 @@ export async function probeHeldWorkerNonce(root,infos,baseline,controllerId,nonc
   if(candidates.length>8)return {probes:[],matchedIds:[],ambiguous:false,scope:'too-many'};
   const probes=[];
   for(const candidate of candidates){
-    let session=null,observation='unknown',detached=null;
+    let session=null,observation='unknown',detached=null,stage='attach';
+    let failure=null,detachFailure=null;
     try{
       const attached=await root.send('Target.attachToTarget',{targetId:candidate.targetId,flatten:true});
       if(typeof attached?.sessionId==='string'&&attached.sessionId){
         session=attached.sessionId;
+        stage='evaluate';
         const data=await root.send('Runtime.evaluate',{
           expression:'(typeof DedicatedWorkerGlobalScope !== "undefined" && self instanceof DedicatedWorkerGlobalScope) ? self.__zpeHeldNonce === '+JSON.stringify(nonce)+' : null',
           returnByValue:true,
         },session);
-        if(!data?.exceptionDetails&&data?.result?.type==='boolean'&&typeof data.result.value==='boolean')
+        if(data?.exceptionDetails)failure={stage,kind:'exception'};
+        else if(data?.result?.type==='boolean'&&typeof data.result.value==='boolean')
           observation=data.result.value?'match':'mismatch';
-      }
-    }catch{ /* No private protocol error text in diagnostics. */ }
+        else failure={stage,kind:'non-boolean-result'};
+      }else failure={stage,kind:'invalid-response'};
+    }catch(error){failure={stage,kind:safeCdpFailure(error)};}
     finally{
       if(session!==null){
         try{await root.send('Target.detachFromTarget',{sessionId:session});detached=true;}
-        catch{detached=false;}
+        catch(error){detached=false;detachFailure=safeCdpFailure(error);}
       }
     }
-    probes.push({id:candidate.targetId,observation,detached});
+    probes.push({id:candidate.targetId,observation,detached,
+      ...(failure?{failure}:{}),...(detachFailure?{detachFailure}:{})});
   }
   const matchedIds=probes.filter(p=>p.observation==='match').map(p=>p.id);
   return {probes,matchedIds,ambiguous:matchedIds.length>1,scope:
@@ -245,6 +250,15 @@ export function devtoolsUrl(browser){
     browser.once('exit',onExit);
   });
 }
+// Protocol error text may contain private URLs or expressions. Export only
+// locally assigned, allowlisted diagnostic categories, never raw messages.
+function cdpError(kind,message){
+  return Object.assign(new Error(message),{cdpFailure:kind});
+}
+function safeCdpFailure(error){
+  return ['timeout','session-mismatch','protocol-error','disconnected'].includes(error?.cdpFailure)
+    ?error.cdpFailure:'unknown-error';
+}
 class CDP{
   constructor(ws){
     this.ws=ws;this.next=1;this.pending=new Map();
@@ -252,12 +266,12 @@ class CDP{
       const msg=JSON.parse(String(event.data)),item=this.pending.get(msg.id);
       if(!item)return;
       this.pending.delete(msg.id);clearTimeout(item.timer);
-      if((msg.sessionId??null)!==item.sessionId)item.reject(new Error('CDP response session mismatch'));
-      else if(msg.error)item.reject(new Error(msg.error.message));
+      if((msg.sessionId??null)!==item.sessionId)item.reject(cdpError('session-mismatch','CDP response session mismatch'));
+      else if(msg.error)item.reject(cdpError('protocol-error',msg.error.message));
       else item.resolve(msg.result);
     });
     ws.addEventListener('close',()=>{
-      for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(new Error('CDP disconnected'));}
+      for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(cdpError('disconnected','CDP disconnected'));}
       this.pending.clear();
     });
   }
@@ -274,7 +288,7 @@ class CDP{
     return new Promise((resolve,reject)=>{
       const id=this.next++;
       const timer=setTimeout(()=>{
-        this.pending.delete(id);reject(new Error('CDP timeout: '+method));
+        this.pending.delete(id);reject(cdpError('timeout','CDP timeout: '+method));
       },10000);
       this.pending.set(id,{resolve,reject,timer,sessionId});
       this.ws.send(JSON.stringify({id,method,params,...(sessionId===null?{}:{sessionId})}));

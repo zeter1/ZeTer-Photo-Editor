@@ -251,9 +251,49 @@ test('289 diagnostic: probe failure and ambiguity cannot be mistaken for an exac
   assert.equal(result.ambiguous,true);
   assert.deepEqual(result.probes,[
     {id:'a',observation:'match',detached:true},
-    {id:'b',observation:'match',detached:false},
-    {id:'c',observation:'unknown',detached:null},
-    {id:'d',observation:'unknown',detached:true},
+    {id:'b',observation:'match',detached:false,detachFailure:'unknown-error'},
+    {id:'c',observation:'unknown',detached:null,failure:{stage:'attach',kind:'unknown-error'}},
+    {id:'d',observation:'unknown',detached:true,failure:{stage:'evaluate',kind:'exception'}},
   ]);
   assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
+});
+
+
+test('289 diagnostic: sanitized probe failures distinguish attach, evaluate and detach',async()=>{
+  const nonce='12345678-1234-4321-8123-123456789abc';
+  const page={targetId:'page',type:'page',browserContextId:'main'};
+  const ids=['attach-timeout','malformed-attach','eval-timeout','wrong-session','exception','non-boolean','detach-error','unclassified'];
+  const infos=[page,...ids.map(targetId=>({targetId,type:'worker',browserContextId:'main'}))];
+  const fail=kind=>Object.assign(new Error('PRIVATE '+nonce),{cdpFailure:kind});
+  const root={async send(method,params,session){
+    if(method==='Target.attachToTarget'){
+      if(params.targetId==='attach-timeout')throw fail('timeout');
+      if(params.targetId==='malformed-attach')return {};
+      if(params.targetId==='unclassified')throw fail('PRIVATE');
+      return {sessionId:params.targetId};
+    }
+    if(method==='Runtime.evaluate'){
+      if(session==='eval-timeout')throw fail('timeout');
+      if(session==='wrong-session')throw fail('session-mismatch');
+      if(session==='exception')return {exceptionDetails:{text:'PRIVATE'}};
+      if(session==='non-boolean')return {result:{type:'object',value:null}};
+      return {result:{type:'boolean',value:true}};
+    }
+    if(params.sessionId==='detach-error')throw fail('protocol-error');
+    return {};
+  }};
+  const result=await probeHeldWorkerNonce(root,infos,new Map(),page.targetId,nonce);
+  assert.deepEqual(result.probes,[
+    {id:'attach-timeout',observation:'unknown',detached:null,failure:{stage:'attach',kind:'timeout'}},
+    {id:'malformed-attach',observation:'unknown',detached:null,failure:{stage:'attach',kind:'invalid-response'}},
+    {id:'eval-timeout',observation:'unknown',detached:true,failure:{stage:'evaluate',kind:'timeout'}},
+    {id:'wrong-session',observation:'unknown',detached:true,failure:{stage:'evaluate',kind:'session-mismatch'}},
+    {id:'exception',observation:'unknown',detached:true,failure:{stage:'evaluate',kind:'exception'}},
+    {id:'non-boolean',observation:'unknown',detached:true,failure:{stage:'evaluate',kind:'non-boolean-result'}},
+    {id:'detach-error',observation:'match',detached:false,detachFailure:'protocol-error'},
+    {id:'unclassified',observation:'unknown',detached:null,failure:{stage:'attach',kind:'unknown-error'}},
+  ]);
+  assert.deepEqual(result.matchedIds,['detach-error']);
+  assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
+  assert.equal(JSON.stringify(result).includes(nonce),false);
 });
