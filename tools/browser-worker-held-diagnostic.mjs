@@ -6,6 +6,7 @@ import {appendFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {cleanupBrowserProfile} from './browser-smoke-process.mjs';
 import {findChrome,devtoolsUrl,describeControlTargetIdentities,probePageHeldWorkerNonce} from './browser-worker-control-smoke.mjs';
 
 const out=process.argv[2];
@@ -193,12 +194,17 @@ try{
 }catch(e){log('diagnostic-error',{kind:e.kind??'unknown'});process.exitCode=1;}
 finally{
   page?.close();root?.close();
-  if(browser&&browser.exitCode===null&&browser.signalCode===null){
-    const exited=new Promise(r=>browser.once('exit',()=>r(true)));
-    browser.kill('SIGTERM');
-    const ok=await Promise.race([exited,pause(4000).then(()=>false)]);
-    log('launcher-exit-observed',{ok});
-    if(!ok){log('profile-retained',{reason:'launcher-exit-not-observed'});process.exitCode=1;}
-    else try{await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100});}catch{log('profile-retained',{reason:'cleanup-error'});process.exitCode=1;}
+  try{
+    // #118 shared shutdown contract: confirm exit before removing the profile,
+    // including an already-exited launcher. Discovery failure owns no child.
+    if(browser){
+      await cleanupBrowserProfile(browser,dir);
+      log('launcher-exit-observed',{ok:true});
+    }else await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100});
+  }catch{
+    const running=browser&&browser.exitCode===null&&browser.signalCode===null;
+    if(running)log('launcher-exit-observed',{ok:false});
+    log('profile-retained',{reason:running?'launcher-exit-not-observed':'cleanup-error'});
+    process.exitCode=1;
   }
 }
