@@ -35,6 +35,44 @@ export function workerTargetsMatchBaseline(infos,baseline,targetPageId){
     current.every(info=>baseline.get(info.targetId)===info.type);
 }
 
+// Diagnostic-only: correlate the unique script URLs created by this harness in
+// memory, never export them. A missed identity is unknown, not absent. Once an
+// identity is seen, retain it even if its URL/type changes in a later snapshot.
+// This is not a Worker-to-PID join and is not an acceptance predicate.
+export function describeControlTargetIdentities(infos,baseline,controllerId,{
+  shortScriptUrl=null,heldScriptUrl=null,shortContextId=null,
+  matchedIds={short:new Set(),held:new Set()},
+}={}){
+  const atBaseline=workerTargetsMatchBaseline(infos,baseline,controllerId);
+  const controller=infos.find(t=>t.targetId===controllerId);
+  assert(shortScriptUrl===null||heldScriptUrl===null||shortScriptUrl!==heldScriptUrl,
+    'diagnostic control script identities overlap');
+  const contextStatus=(actual,expected)=>typeof actual!=='string'||!actual||
+    typeof expected!=='string'||!expected?'unknown':actual===expected?'match':'mismatch';
+  const describe=(url,context,seen)=>{
+    const candidates=infos.filter(t=>t.type==='worker'&&!baseline.has(t.targetId)&&
+      typeof url==='string'&&url.startsWith('blob:')&&t.url===url&&
+      contextStatus(t.browserContextId,context)!=='mismatch');
+    for(const t of candidates)seen.add(t.targetId);
+    return {
+      matches:candidates.map(t=>({id:t.targetId,context:contextStatus(t.browserContextId,context)}))
+        .sort((a,b)=>a.id.localeCompare(b.id)),
+      everMatched:[...seen].sort(),
+      presentMatchedIds:[...seen].filter(id=>infos.some(t=>t.targetId===id)).sort(),
+      observation:seen.size===0?'unknown':infos.some(t=>seen.has(t.targetId))?'present':'absent',
+      ambiguous:seen.size>1,
+    };
+  };
+  const short=describe(shortScriptUrl,shortContextId,matchedIds.short);
+  const held=describe(heldScriptUrl,controller.browserContextId,matchedIds.held);
+  const census=infos.map(t=>({id:t.targetId,type:t.type,baseline:baseline.has(t.targetId),
+      controller:t.targetId===controllerId,
+      controllerContext:contextStatus(t.browserContextId,controller.browserContextId),
+      shortContext:shortContextId!==null&&t.browserContextId===shortContextId}))
+    .sort((a,b)=>a.id.localeCompare(b.id));
+  return {atBaseline,targetCount:infos.length,short,held,census};
+}
+
 export function validateIndependentWorkerControlEvidence(e){
   assert(e?.kind==='zpe-independent-chromium-worker-control-v1' && e.schemaVersion===1,
     'unknown artifact schema');
@@ -230,8 +268,43 @@ async function runControl(){
     assert(workerTargetsMatchBaseline(baselineSnapshot,baselineIds,target.id),
       'inconsistent initial Worker target baseline');
     const baselineCount=baselineIds.size;
+    let lastCensus='', diagnosticShortContext=null, shortScriptUrl=null, heldScriptUrl=null;
+    const matchedIds={short:new Set(),held:new Set()};
+    function diagnose(phase,infos){
+      let census;
+      try{
+        census=describeControlTargetIdentities(infos,baselineIds,target.id,{
+          shortScriptUrl,heldScriptUrl,shortContextId:diagnosticShortContext,matchedIds,
+        });
+      }catch{
+        const key=JSON.stringify({phase,snapshot:'invalid'});
+        if(key!==lastCensus)console.log('ZPE289 '+key);
+        lastCensus=key;
+        return;
+      }
+      const key=JSON.stringify({phase,snapshot:'validated',...census});
+      if(key!==lastCensus){
+        console.log('ZPE289 '+key);
+        lastCensus=key;
+      }
+    }
+    diagnose('baseline',baselineSnapshot);
+    async function getDiagnosticTargets(phase){
+      let infos;
+      try{infos=await getTargets(root);}
+      catch(error){
+        const key=JSON.stringify({phase,snapshot:'unavailable'});
+        if(key!==lastCensus)console.log('ZPE289 '+key);
+        lastCensus=key;
+        throw error;
+      }
+      diagnose(phase,infos);
+      return infos;
+    }
     async function atBaseline(){
-      return workerTargetsMatchBaseline(await getTargets(root),baselineIds,target.id);
+      const infos=await getDiagnosticTargets(heldScriptUrl===null?
+        'waiting-for-short-baseline':'waiting-for-held-baseline');
+      return workerTargetsMatchBaseline(infos,baselineIds,target.id);
     }
     // A self-closing Worker may remain listed by CDP long after the message and
     // terminate() acknowledge. Isolate this ephemeral control in a disposable
@@ -241,6 +314,7 @@ async function runControl(){
     assert(typeof isolated?.browserContextId==='string' && isolated.browserContextId,
       'isolated short-Worker browser context missing');
     shortContextId=isolated.browserContextId;
+    diagnosticShortContext=shortContextId;
     const opened=await root.send('Target.createTarget',{
       url:pathToFileURL(html).href,browserContextId:shortContextId,
     });
@@ -258,9 +332,10 @@ async function runControl(){
       evalPage(shortPage,'document.readyState === "complete"'));
     // The transient Worker is independently acknowledged, but may fall entirely
     // between samples. The original controller page stays alive throughout.
-    await evalPage(shortPage,'(() => { window.__zpeControl={shortDone:false}; const s="self.postMessage(1);self.close()"; const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"})); const w=new Worker(u); w.onmessage=()=>{window.__zpeControl.shortDone=true;w.terminate();URL.revokeObjectURL(u)}; return true; })()');
+    shortScriptUrl=await evalPage(shortPage,'(() => { window.__zpeControl={shortDone:false}; const s="self.postMessage(1);self.close()"; const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"})); const w=new Worker(u); w.onmessage=()=>{window.__zpeControl.shortDone=true;w.terminate();URL.revokeObjectURL(u)}; return u; })()');
     await until('short Worker acknowledgement',()=>evalPage(shortPage,
       'window.__zpeControl?.shortDone===true'));
+    await getDiagnosticTargets('before-short-context-disposal');
     await root.send('Target.disposeBrowserContext',{browserContextId:shortContextId});
     shortContextId=null;
     shortPage.close();
@@ -268,15 +343,19 @@ async function runControl(){
     await until('short Worker context removed from CDP',atBaseline);
     await sampler.snapshot('short-worker-missed');
     const gap=createBrowserWorkerTargetTracker();
-    gap.observe(await getTargets(root),'gap-before');
+    gap.observe(await getDiagnosticTargets('gap-before'),'gap-before');
     // Deliberately skip exactly one read: negative *injected* coverage control.
     gap.noteMissingSnapshot('gap-injected');
-    await evalPage(page,'(() => {window.__zpeControl={longReady:false};const s="self.payload=new Uint8Array(8*1024*1024);for(let i=0;i<self.payload.length;i+=4096)self.payload[i]=1;self.postMessage(1);setInterval(()=>{},1000)";const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"}));const w=new Worker(u);window.__zpeControl.longWorker=w;window.__zpeControl.longUrl=u;w.onmessage=()=>{window.__zpeControl.longReady=true};return true})()');
+    console.log('ZPE289 '+JSON.stringify({phase:'gap-injected',snapshot:'deliberately-skipped'}));
+    heldScriptUrl=await evalPage(page,'(() => {window.__zpeControl={longReady:false};const s="self.payload=new Uint8Array(8*1024*1024);for(let i=0;i<self.payload.length;i+=4096)self.payload[i]=1;self.postMessage(1);setInterval(()=>{},1000)";const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"}));const w=new Worker(u);window.__zpeControl.longWorker=w;window.__zpeControl.longUrl=u;w.onmessage=()=>{window.__zpeControl.longReady=true};return u})()');
     await until('live Worker acknowledgement',()=>evalPage(page,'window.__zpeControl?.longReady===true'));
-    await until('live real CDP Worker target',async()=>
-      (await getTargets(root)).some(t=>workerTypes.has(t.type) && !baselineIds.has(t.targetId)));
-    gap.observe(await getTargets(root),'gap-after');
+    await until('live real CDP Worker target',async()=>{
+      const infos=await getDiagnosticTargets('waiting-for-live');
+      return infos.some(t=>workerTypes.has(t.type) && !baselineIds.has(t.targetId));
+    });
+    gap.observe(await getDiagnosticTargets('gap-after'),'gap-after');
     await sampler.snapshot('control-worker-live');
+    await getDiagnosticTargets('before-held-terminate');
     await evalPage(page,'(() => {window.__zpeControl.longWorker.terminate();URL.revokeObjectURL(window.__zpeControl.longUrl);return true})()');
     await until('terminated target absent from CDP',atBaseline);
     await sampler.snapshot('control-worker-gone');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateIndependentWorkerControlEvidence,workerTargetsMatchBaseline} from '../tools/browser-worker-control-smoke.mjs';
+import {validateIndependentWorkerControlEvidence,workerTargetsMatchBaseline,describeControlTargetIdentities} from '../tools/browser-worker-control-smoke.mjs';
 import {createBrowserWorkerTargetTracker} from '../tools/browser-worker-target-census.mjs';
 import {summarizeBrowserSamplingTiming} from '../tools/browser-sampling-timing.mjs';
 
@@ -113,4 +113,64 @@ test('003T/2f: delayed short-Worker CDP cleanup requires an observed clean contr
     baseline,page.targetId),/CDP target identity/);
   assert.throws(()=>workerTargetsMatchBaseline(null,baseline,page.targetId),
     /baseline arguments/);
+});
+
+
+test('289 diagnostic: exact owned script match is distinct from unrelated census churn',()=>{
+  const baseline=new Map([['old','worker']]);
+  const page={targetId:'page',type:'page',browserContextId:'main'};
+  const old={targetId:'old',type:'worker',url:'PRIVATE'};
+  const unrelated={targetId:'other',type:'service_worker',url:'PRIVATE',browserContextId:'short'};
+  const short={targetId:'short',type:'worker',url:'blob:private-short',browserContextId:'short'};
+  const held={targetId:'held',type:'worker',url:'blob:private-held',browserContextId:'main'};
+  const matchedIds={short:new Set(),held:new Set()};
+  const options={shortScriptUrl:short.url,heldScriptUrl:held.url,shortContextId:'short',matchedIds};
+  const observe=infos=>describeControlTargetIdentities(infos,baseline,page.targetId,options);
+  const missed=observe([page,old,unrelated]);
+  assert.equal(missed.short.observation,'unknown');
+  assert.equal(missed.held.observation,'unknown');
+  assert.equal(missed.atBaseline,false);
+  const other={targetId:'unrelated-page',type:'page',browserContextId:'third',url:'PRIVATE'};
+  const live=observe([page,old,unrelated,short,held,other]);
+  assert.equal(live.targetCount,6);
+  assert.equal(live.census.length,6);
+  assert.equal(live.census.find(t=>t.id===other.targetId).controllerContext,'mismatch');
+  assert.deepEqual(live.short.matches,[{id:'short',context:'match'}]);
+  assert.deepEqual(live.held.matches,[{id:'held',context:'match'}]);
+  const sticky=observe([page,old,unrelated,{...held,url:'PRIVATE',type:'other'}]);
+  assert.equal(sticky.short.observation,'absent');
+  assert.equal(sticky.held.observation,'present');
+  assert.deepEqual(sticky.held.presentMatchedIds,['held']);
+  const gone=observe([page,old,unrelated]);
+  assert.equal(gone.held.observation,'absent');
+  assert.equal(gone.atBaseline,false,'unrelated service worker still blocks unchanged baseline predicate');
+  const lostBaseline=observe([page]);
+  assert.equal(lostBaseline.atBaseline,false);
+  assert.equal(JSON.stringify(live).includes('blob:'),false);
+  assert.equal(JSON.stringify(sticky).includes('PRIVATE'),false);
+  assert.equal(JSON.stringify(live).includes('browserContextId'),false);
+});
+
+test('289 diagnostic: malformed snapshots, context mismatch and ambiguity cannot imply unique identity',()=>{
+  const page={targetId:'page',type:'page',browserContextId:'main'};
+  const candidate={targetId:'candidate',type:'worker',url:'blob:private-held'};
+  const matchedIds={short:new Set(),held:new Set()};
+  const options={heldScriptUrl:candidate.url,matchedIds};
+  const observe=infos=>describeControlTargetIdentities(infos,new Map(),page.targetId,options);
+  assert.throws(()=>observe([candidate]),/omitted controller page/);
+  assert.throws(()=>observe([page,candidate,candidate]),/duplicated CDP target/);
+  assert.equal(matchedIds.held.size,0);
+  assert.throws(()=>describeControlTargetIdentities([page,candidate],new Map(),page.targetId,
+    {...options,shortScriptUrl:candidate.url}),/identities overlap/);
+  assert.equal(matchedIds.held.size,0);
+  assert.equal(observe([page,{...candidate,browserContextId:'wrong'}]).held.observation,'unknown');
+  assert.equal(observe([page,{...candidate,type:'service_worker'}]).held.observation,'unknown');
+  const uncertain=observe([page,candidate]);
+  assert.deepEqual(uncertain.held.matches,[{id:'candidate',context:'unknown'}]);
+  const multiple=observe([page,candidate,{...candidate,targetId:'second',browserContextId:'main'}]);
+  assert.equal(multiple.held.ambiguous,true);
+  assert.deepEqual(multiple.held.everMatched,['candidate','second']);
+  assert.throws(()=>observe(null),/baseline arguments/);
+  assert.deepEqual([...matchedIds.held],['candidate','second']);
+  assert.equal(observe([page]).held.ambiguous,true);
 });
