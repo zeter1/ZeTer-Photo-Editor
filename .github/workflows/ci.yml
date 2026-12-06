@@ -271,38 +271,6 @@ jobs:
       - name: Diff hygiene
         run: git diff --check
 
-  # Temporary #289 investigation on the diagnostic PR only; remove before acceptance.
-  # Separate fresh browser processes; never replace the lifecycle receipt/verifier.
-  worker-held-diagnostic:
-    if: github.event_name == 'pull_request' && github.head_ref == 'quality/worker-target-diagnostics-20261206'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '24'
-      - name: Held-only CDP route contrast (not acceptance)
-        run: |
-          status=0
-          node tools/browser-worker-held-diagnostic.mjs "$RUNNER_TEMP/zpe289-held-browser-first.jsonl" || status=1
-          node tools/browser-worker-held-diagnostic.mjs "$RUNNER_TEMP/zpe289-held-page-first.jsonl" --page-first || status=1
-          node tools/browser-worker-held-diagnostic.mjs "$RUNNER_TEMP/zpe289-held-page-candidate.jsonl" --page-candidate || status=1
-          for f in "$RUNNER_TEMP"/zpe289-held-*.jsonl; do
-            if [ -f "$f" ]; then sha256sum "$f"; fi
-          done
-          exit "$status"
-      - name: Upload held-only diagnostic logs (not lifecycle receipts)
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: zpe289-held-only-diagnostic
-          path: ${{ runner.temp }}/zpe289-held-*.jsonl
-          if-no-files-found: warn
-          retention-days: 14
-
   # 003W/2b-2a runs in a separate fresh Chromium process/profile and budget.
   # ZeTer-authored PSD16/PSB32; sparse successful, >2M refusal, NOT dense success.
   near-cap-browser:
