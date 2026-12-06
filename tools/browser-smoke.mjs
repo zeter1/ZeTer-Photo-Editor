@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { cleanupBrowserProfile, withBrowserCleanup } from './browser-smoke-process.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -105,14 +106,21 @@ function waitForDevTools(browser, stderrState) {
       reject(new Error(`Browser exited before DevTools was ready (code=${code}, signal=${signal}).\n${stderrState.text.slice(-4_000)}`));
     };
 
+    const onError = cause => {
+      cleanup();
+      reject(new Error('Browser process failed before DevTools was ready', { cause }));
+    };
+
     const cleanup = () => {
       clearTimeout(timer);
       browser.stderr.off('data', onData);
       browser.off('exit', onExit);
+      browser.off('error', onError);
     };
 
     browser.stderr.on('data', onData);
     browser.once('exit', onExit);
+    browser.once('error', onError);
   });
 }
 
@@ -486,7 +494,7 @@ async function runSmoke() {
   let client = null;
   let browserClient = null;
 
-  try {
+  const fullSmokePassed = await withBrowserCleanup(async () => {
     const browserWs = await waitForDevTools(browser, stderrState);
     const target = await waitForPageTarget(browserWs);
     client = await CdpClient.connect(target.webSocketDebuggerUrl);
@@ -1629,28 +1637,19 @@ async function runSmoke() {
     });
     assertNoBrowserErrors(errors, stderrState);
 
-    console.log(`Browser smoke passed: ${browserExecutable}`);
-    console.log(`Verified file URL: ${INDEX_URL}`);
-  } finally {
+    return true;
+  }, async () => {
     try { browserClient?.close(); } catch {}
     try { client?.close(); } catch {}
-    if (browser.exitCode === null && !browser.killed) browser.kill('SIGTERM');
-    await new Promise(resolve => {
-      if (browser.exitCode !== null) return resolve();
-      const timer = setTimeout(() => {
-        if (browser.exitCode === null && !browser.killed) browser.kill('SIGKILL');
-        resolve();
-      }, 2_000);
-      browser.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-    await rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+    await cleanupBrowserProfile(browser, profileDir);
+  });
+  if (fullSmokePassed) {
+    console.log(`Browser smoke passed: ${browserExecutable}`);
+    console.log(`Verified file URL: ${INDEX_URL}`);
   }
 }
 
 runSmoke().catch(error => {
-  console.error(error.stack || error.message || error);
+  console.error(error);
   process.exitCode = 1;
 });
