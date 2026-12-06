@@ -916,7 +916,7 @@ test('two independent RGB16 isolated groups composite in layer order, preserve P
   }
 });
 test('independent RGB16 topology rejects malformed or out-of-scope plans before masks or Canvas',async()=>{
-  for(const change of [
+  for(const mode of ['multiply','darken','lighten'])for(const change of [
     d=>d.groups[1].id='a',
     d=>d.layers[2].id='a',
     d=>d.layers[2].id='root',
@@ -926,16 +926,27 @@ test('independent RGB16 topology rejects malformed or out-of-scope plans before 
     d=>d.layers.push(layer('split',[1,2,3,65535],'a')),
     d=>d.groups.push({id:'c',blendMode:'source-over'}),
     d=>d.groups[1].blendMode='pass-through',
-    d=>d.groups[1].blendMode='darken',
+    d=>d.groups[1].blendMode='difference',
+    d=>d.groups[1].blendMode='exclusion',
+    d=>d.groups[1].blendMode='soft-light',
+    d=>d.groups[1].blendMode='color-dodge',
+    d=>d.groups[1].blendMode='color-burn',
     d=>d.groups[0].blendMode='color',
     d=>d.layers[2].blendMode='multiply',
     d=>d.layers[2].blendMode='overlay',
     d=>d.layers[3].blendMode='hard-light',
     d=>d.layers[3].blendMode='luminosity',
     d=>d.layers[3].clipping=true,
+    d=>d.layers[3].blendMode='darken',
+    d=>d.layers[2].blendMode='lighten',
+    d=>d.layers[3].type='adjustment',
+    d=>d.layers[3].rotation=15,
+    d=>d.layers[3].highDepthSource.colorSpace='linear-rgb-unmanaged',
+    d=>d.colorProfile={kind:'icc'},
+    d=>d.groups[1].vectorMask={enabled:true,subpaths:[{}]},
     d=>{d.width=100000;d.height=100000;}
   ]){
-    const doc=independentGroups();change(doc);
+    const doc=independentGroups();doc.groups[0].blendMode=mode;change(doc);
     const before=JSON.stringify(doc);
     assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask(){throw Error('unexpected mask');}}),null);
     await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
@@ -978,15 +989,118 @@ test('independent groups use partial straight alpha and prepared masks once, in 
   }
 });
 
-test('independent RGB16 contrast group boundaries: ordered pairs, word oracle, PSD/PSB, typed preview',async()=>{
+// Bounded 1x1 RGB16 wire oracle, based on the independent layer-record
+// layout used by psd-masked-group-corpus.test.mjs. No production decoder.
+// High-depth layer info is Lr16, with PSD/PSB length widths and raw BE words.
+function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
+  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const u16=o=>v.getUint16(o,false),u32=o=>v.getUint32(o,false);
+  const ascii=(o,n)=>Buffer.from(bytes.subarray(o,o+n)).toString('latin1');
+  const version=u16(4),wide=version===2,step=wide?8:4;
+  const lengthAt=o=>{
+    const n=wide?Number(v.getBigUint64(o,false)):u32(o);
+    assert.ok(Number.isSafeInteger(n)&&n>=0&&n<=bytes.length,label);
+    return n;
+  };
+  assert.equal(ascii(0,4),'8BPS');assert.ok(version===1||wide);
+  assert.deepEqual([u16(12),u32(14),u32(18),u16(22),u16(24)],[4,1,1,16,3],label);
+  let pos=26;
+  for(let i=0;i<2;i++)pos+=4+u32(pos);
+  const maskEnd=pos+step+lengthAt(pos);pos+=step;
+  assert.equal(maskEnd,bytes.length-10,label);
+  assert.equal(lengthAt(pos),0);pos+=step;
+  assert.equal(u32(pos),0);pos+=4;
+  assert.equal(ascii(pos,8),wide?'8B64Lr16':'8BIMLr16');
+  const infoEnd=pos+8+step+lengthAt(pos+8);pos+=8+step;
+  assert.equal(infoEnd,maskEnd,label);
+  assert.equal(v.getInt16(pos,false),-8);pos+=2;
+  const records=[];
+  for(let i=0;i<8;i++){
+    const rect=Array.from({length:4},(_,j)=>v.getInt32(pos+4*j,false));pos+=16;
+    const count=u16(pos);pos+=2;
+    const channels=[];
+    for(let j=0;j<count;j++){
+      channels.push({id:v.getInt16(pos,false),length:lengthAt(pos+2)});pos+=2+step;
+    }
+    assert.equal(ascii(pos,4),'8BIM');
+    const key=ascii(pos+4,4),opacity=bytes[pos+8],visible=!(bytes[pos+10]&2);
+    assert.equal(bytes[pos+9],0,label);pos+=12;
+    const extraEnd=pos+4+u32(pos);pos+=4;
+    assert.ok(extraEnd<=infoEnd);
+    pos+=4+u32(pos); // raster mask header
+    pos+=4+u32(pos); // blending ranges
+    const name=ascii(pos+1,bytes[pos]);
+    pos+=Math.ceil((bytes[pos]+1)/4)*4;
+    let divider=0,sectionKey=null;
+    while(pos<extraEnd){
+      assert.equal(ascii(pos,4),'8BIM');
+      const tag=ascii(pos+4,4),size=u32(pos+8),start=pos+12;
+      assert.ok(start+size<=extraEnd);
+      if(tag==='lsct'){
+        assert.equal(size,12);divider=u32(start);
+        assert.equal(ascii(start+4,4),'8BIM');sectionKey=ascii(start+8,4);
+      }
+      pos=start+size+(size&1);
+    }
+    assert.equal(pos,extraEnd);
+    records.push({name,rect,channels,key,opacity,visible,divider,sectionKey});
+  }
+  const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite'};
+  const names=[];
+  for(const layer of [...doc.layers].reverse()){
+    const group=doc.groups.find(g=>g.id===layer.groupId);
+    if(group)names.push(['</Layer group>',3]);
+    names.push([layer.name,0]);
+    if(group)names.push([group.name,1]);
+  }
+  assert.deepEqual(records.map(r=>[r.name,r.divider]),names,label);
+  for(const record of records){
+    const raster=doc.layers.find(l=>l.name===record.name);
+    const group=doc.groups.find(g=>g.name===record.name);
+    if(group){
+      assert.equal(record.key,blendKeys[group.blendMode],label);
+      assert.equal(record.sectionKey,record.key,label);
+      assert.equal(record.opacity,Math.round(group.opacity*255),label);
+      assert.equal(record.visible,group.visible!==false,label);
+      assert.equal(record.channels.some(c=>c.id===-2),Boolean(group.mask),label);
+    }
+    if(raster){
+      assert.deepEqual(record.rect,[0,0,1,1],label);
+      assert.equal(record.key,'norm',label);
+      assert.equal(record.visible,raster.visible!==false,label);
+      assert.equal(record.opacity,Math.round(raster.opacity*255),label);
+      assert.deepEqual(record.channels.map(c=>c.id).sort((a,b)=>a-b),[-1,0,1,2],label);
+    }
+    for(const channel of record.channels){
+      assert.ok(channel.length>=2&&pos+channel.length<=infoEnd,label);
+      if(raster){
+        assert.equal(channel.length,4,label);
+        assert.equal(u16(pos),0,label);
+        assert.equal(u16(pos+2),expected[raster.name][channel.id===-1?3:channel.id],label);
+      }
+      if(group&&channel.id===-2){
+        assert.equal(channel.length,4,label);
+        assert.equal(u16(pos),0,label);
+        assert.equal(u16(pos+2),maskAlpha*257,label);
+      }
+      pos+=channel.length;
+    }
+  }
+  assert.ok(infoEnd-pos>=0&&infoEnd-pos<4,label);
+  while(pos<infoEnd)assert.equal(bytes[pos++],0,label);
+}
+
+
+async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
   const M=65535;
-  const modes=['source-over','multiply','screen','overlay','hard-light'];
   const blend=(b,s,m)=>{
     switch(m){
       case 'multiply':return b*s/M;
       case 'screen':return b+s-b*s/M;
       case 'overlay':return b<32768?2*b*s/M:M-2*(M-b)*(M-s)/M;
       case 'hard-light':return s<32768?2*b*s/M:M-2*(M-b)*(M-s)/M;
+      case 'darken':return b<s?b:s;
+      case 'lighten':return b>s?b:s;
       default:return s;
     }
   };
@@ -999,7 +1113,11 @@ test('independent RGB16 contrast group boundaries: ordered pairs, word oracle, P
     {root:[32767,32768,65535,M],a:[32768,32767,0,M],mid:[10013,40015,20017,M],b:[0,M,32768,M],opaque:true},
     {root:[19003,30007,40011,31001],a:[40013,20017,10019,41003],mid:[10021,40023,20025,51007],b:[50027,10029,30031,61009]},
     {root:[0,0,0,0],a:[32767,32768,1,M],mid:[0,0,0,0],b:[M,0,M-1,51007],hidden:true},
-    {root:[0,M,32767,M],a:[M,0,32768,M],mid:[10013,40015,20017,M],b:[32768,32767,0,M],zero:true}
+    {root:[0,M,32767,M],a:[M,0,32768,M],mid:[10013,40015,20017,M],b:[32768,32767,0,M],zero:true},
+    {root:[32768,32769,32768,M],a:[32769,32768,32768,M],mid:[0,0,0,0],b:[32768,32769,32769,M],opaque:true},
+    {root:[19003,30007,40011,31001],a:[40013,20017,10019,41003],mid:[10021,40023,20025,51007],b:[50027,10029,30031,61009],maskAlpha:0},
+    {root:[19003,30007,40011,31001],a:[40013,20017,10019,41003],mid:[10021,40023,20025,51007],b:[50027,10029,30031,61009],maskAlpha:255,reverse:true},
+    {root:[19003,30007,40011,31001],a:[40013,20017,10019,41003],mid:[10021,40023,20025,51007],b:[50027,10029,30031,61009],hiddenChild:true}
   ];
   const exporter=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
     createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
@@ -1007,31 +1125,36 @@ test('independent RGB16 contrast group boundaries: ordered pairs, word oracle, P
   }});
   let exercised=0;
   for(const aMode of modes)for(const bMode of modes){
-    if(![aMode,bMode].some(m=>m==='overlay'||m==='hard-light'))continue;
+    if(!includePair(aMode,bMode))continue;
     for(const f of fixtures){
       const doc=independentGroups();
       doc.layers=[layer('root',f.root),layer('a raster',f.a,'a'),layer('middle',f.mid),layer('b raster',f.b,'b')];
       doc.layers[2].opacity=.5;
+      if(f.hiddenChild)doc.layers[1].visible=false;
+      if(f.reverse)[doc.layers[1],doc.layers[3]]=[doc.layers[3],doc.layers[1]];
+      const maskAlpha=f.maskAlpha??128;
       const aOpacity=f.opaque?1:.75,bOpacity=f.zero?0:f.opaque?1:.25;
-      Object.assign(doc.groups[0],{blendMode:aMode,opacity:aOpacity,visible:!f.hidden,...(f.opaque?{}:{mask:{enabled:true,invert:true,density:.5}})});
+      Object.assign(doc.groups[0],{blendMode:aMode,opacity:aOpacity,visible:!f.hidden,...(f.opaque?{}:{mask:{enabled:true,invert:true,density:f.maskAlpha===undefined?.5:1-maskAlpha/255}})});
       Object.assign(doc.groups[1],{blendMode:bMode,opacity:bOpacity});
       doc.groups.reverse();
       const empty=[0,0,0,0];
       const root=over(empty,f.root,'source-over',1);
       const a=over(empty,f.a,'source-over',1),b=over(empty,f.b,'source-over',1);
-      const expected=over(over(over(root,a,aMode,f.hidden?0:aOpacity*(f.opaque?1:128/255)),f.mid,'source-over',.5),b,bMode,bOpacity);
+      const kA=f.hidden||f.hiddenChild?0:aOpacity*(f.opaque?1:maskAlpha/255),kB=bOpacity;
+      const expected=f.reverse?over(over(over(root,b,bMode,kB),f.mid,'source-over',.5),a,aMode,kA):over(over(over(root,a,aMode,kA),f.mid,'source-over',.5),b,bMode,kB);
       const before=JSON.stringify(doc),label=aMode+'/'+bMode+' '+JSON.stringify(f);
       const out=await exporter.prepareDocument(doc);
       assert.equal(out.composite,null,label);
       assert.deepEqual([...out.compositePixelBuffer.data],expected,label);
       const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:async item=>{
-        assert.equal(item.id,'a');return Uint8ClampedArray.of(255,255,255,128);
+        assert.equal(item.id,'a');return Uint8ClampedArray.of(255,255,255,maskAlpha);
       }});
       assert.deepEqual([...preview.data],expected,'preview '+label);
       for(const encode of [encodePsd,encodePsb]){
         const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
         const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/M;
         assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>alpha>0&&alpha<1?Math.round(v*alpha+M*(1-alpha)):v),expected[3]],label);
+        assertIndependentRgb16Wire(bytes,doc,{root:f.root,"a raster":f.a,middle:f.mid,"b raster":f.b},maskAlpha,label);
         const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
         assert.equal(parsed.groups.length,2);
         for(const [name,mode,words] of [['A',aMode,f.a],['B',bMode,f.b]]){
@@ -1045,5 +1168,10 @@ test('independent RGB16 contrast group boundaries: ordered pairs, word oracle, P
       exercised++;
     }
   }
-  assert.equal(exercised,16*4);
-});
+  assert.equal(exercised,pairCount*fixtures.length);
+}
+const independentContrastModes=['source-over','multiply','screen','overlay','hard-light'];
+test('independent RGB16 contrast group boundaries: ordered pairs, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
+  independentContrastModes,(a,b)=>[a,b].some(m=>m==='overlay'||m==='hard-light'),16));
+test('independent RGB16 Darken/Lighten group boundaries: ordered pairs, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
+  [...independentContrastModes,'darken','lighten'],(a,b)=>[a,b].some(m=>m==='darken'||m==='lighten'),24));
