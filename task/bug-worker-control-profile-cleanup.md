@@ -12,3 +12,6 @@ Rollback: отдельный обычный revert scoped caller/test change; н
 
 
 Build exit 0; four generated artifacts byte-identical; version 1.51.0 build ed19557b502e5204 unchanged. Syntax both files and diff check PASS.
+
+
+2026-12-06 — Integration checkpoint: #443 is now bounded ACCEPTED (https://github.com/zeter1/ZeTer-Photo-Editor/pull/443#issuecomment-7459676485). New base main 96e858b9a9e34006909c1b12c0751589065d1a96, tree b57b20c3a6a9c6807d88612c56b903a11be0b88d; local equivalent a89f9f79fd20a1594a3d5ca9dfe37453bb0ae446. Existing #444 branch integrated without rewriting history. Historical evidence above is for old base only; no new-head CI/merge acceptance claimed. Version stays 1.52.0 build ab294ddc543feeff; diagnostic-only. See task/NEXT.md for remaining gates.
