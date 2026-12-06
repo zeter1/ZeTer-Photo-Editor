@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateIndependentWorkerControlEvidence,workerTargetsMatchBaseline,describeControlTargetIdentities} from '../tools/browser-worker-control-smoke.mjs';
+import {validateIndependentWorkerControlEvidence,workerTargetsMatchBaseline,describeControlTargetIdentities,probeHeldWorkerNonce} from '../tools/browser-worker-control-smoke.mjs';
 import {createBrowserWorkerTargetTracker} from '../tools/browser-worker-target-census.mjs';
 import {summarizeBrowserSamplingTiming} from '../tools/browser-sampling-timing.mjs';
 
@@ -137,6 +137,19 @@ test('289 diagnostic: exact owned script match is distinct from unrelated census
   assert.equal(live.census.find(t=>t.id===other.targetId).controllerContext,'mismatch');
   assert.deepEqual(live.short.matches,[{id:'short',context:'match'}]);
   assert.deepEqual(live.held.matches,[{id:'held',context:'match'}]);
+  assert.equal(live.census.find(t=>t.id==='held').heldUrlComparison,'exact');
+  const shapes=observe([page,old,
+    {...held,targetId:'missing',url:undefined},
+    {...held,targetId:'empty',url:''},
+    {...held,targetId:'other-blob',url:'blob:PRIVATE'},
+    {...held,targetId:'redacted',url:'file:///PRIVATE'},
+  ]);
+  assert.deepEqual(Object.fromEntries(shapes.census.filter(t=>t.type==='worker')
+    .map(t=>[t.id,t.heldUrlComparison])),{
+    empty:'empty',missing:'missing',old:'non-blob','other-blob':'different-blob',redacted:'non-blob',
+  });
+  assert.equal(JSON.stringify(shapes).includes('PRIVATE'),false);
+  assert.equal(JSON.stringify(shapes).includes('blob:'),false);
   const sticky=observe([page,old,unrelated,{...held,url:'PRIVATE',type:'other'}]);
   assert.equal(sticky.short.observation,'absent');
   assert.equal(sticky.held.observation,'present');
@@ -173,4 +186,74 @@ test('289 diagnostic: malformed snapshots, context mismatch and ambiguity cannot
   assert.throws(()=>observe(null),/baseline arguments/);
   assert.deepEqual([...matchedIds.held],['candidate','second']);
   assert.equal(observe([page]).held.ambiguous,true);
+});
+
+test('289 diagnostic: scoped held nonce probes only new dedicated targets and never exports nonce',async()=>{
+  const nonce='12345678-1234-4321-8123-123456789abc';
+  const page={targetId:'page',type:'page',browserContextId:'main'};
+  const t=(targetId,type='worker',browserContextId='main')=>({targetId,type,browserContextId});
+  const baseline=new Map([['old','worker']]);
+  const infos=[page,t('old'),t('held'),t('unrelated'),t('service','service_worker'),t('foreign','worker','other'),{targetId:'unknown',type:'worker'}];
+  const calls=[];
+  const root={async send(method,params,session){
+    calls.push([method,params,session]);
+    if(method==='Target.attachToTarget')return {sessionId:params.targetId};
+    if(method==='Runtime.evaluate'){
+      assert.ok(params.expression.includes(nonce));
+      assert.ok(params.expression.includes('DedicatedWorkerGlobalScope'));
+      return {result:{type:'boolean',value:session==='held'}};
+    }
+    assert.equal(method,'Target.detachFromTarget');
+    return {};
+  }};
+  const result=await probeHeldWorkerNonce(root,infos,baseline,page.targetId,nonce);
+  assert.deepEqual(result.probes,[
+    {id:'held',observation:'match',detached:true},
+    {id:'unrelated',observation:'mismatch',detached:true},
+  ]);
+  assert.deepEqual(result.matchedIds,['held']);
+  assert.equal(result.ambiguous,false);
+  const describe=(targets,ids)=>describeControlTargetIdentities(targets,baseline,page.targetId,
+    {nonceMatchedIds:new Set(ids)}).heldNonce;
+  assert.equal(describe(infos,[]).observation,'unknown');
+  assert.equal(describe(infos,result.matchedIds).observation,'present');
+  assert.equal(describe([page,t('held','other','other')],result.matchedIds).observation,'present');
+  assert.equal(describe([page,t('unrelated')],result.matchedIds).observation,'absent');
+  assert.equal(describe(infos,['held','unrelated']).observation,'unknown');
+  assert.equal(describe(infos,['held','unrelated']).ambiguous,true);
+  assert.throws(()=>describe([t('held')],result.matchedIds),/omitted controller page/);
+  assert.equal(JSON.stringify(result).includes(nonce),false);
+  assert.deepEqual(calls.filter(c=>c[0]==='Target.attachToTarget').map(c=>c[1].targetId),['held','unrelated']);
+  assert.equal(calls.filter(c=>c[0]==='Target.detachFromTarget').length,2);
+  const count=calls.length;
+  await assert.rejects(probeHeldWorkerNonce(root,[page,t('held'),t('held')],baseline,page.targetId,nonce),/duplicated/);
+  assert.equal(calls.length,count);
+});
+
+test('289 diagnostic: probe failure and ambiguity cannot be mistaken for an exact match',async()=>{
+  const nonce='12345678-1234-4321-8123-123456789abc';
+  const page={targetId:'page',type:'page',browserContextId:'main'};
+  const infos=[page,...['a','b','c','d'].map(targetId=>({targetId,type:'worker',browserContextId:'main'}))];
+  const root={async send(method,params,session){
+    if(method==='Target.attachToTarget'){
+      if(params.targetId==='c')throw new Error('PRIVATE');
+      return {sessionId:params.targetId};
+    }
+    if(method==='Runtime.evaluate'){
+      if(session==='d')return {exceptionDetails:{text:'PRIVATE'}};
+      return {result:{type:'boolean',value:true}};
+    }
+    if(params.sessionId==='b')throw new Error('PRIVATE');
+    return {};
+  }};
+  const result=await probeHeldWorkerNonce(root,infos,new Map(),page.targetId,nonce);
+  assert.deepEqual(result.matchedIds,['a','b']);
+  assert.equal(result.ambiguous,true);
+  assert.deepEqual(result.probes,[
+    {id:'a',observation:'match',detached:true},
+    {id:'b',observation:'match',detached:false},
+    {id:'c',observation:'unknown',detached:null},
+    {id:'d',observation:'unknown',detached:true},
+  ]);
+  assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
 });

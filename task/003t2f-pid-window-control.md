@@ -36,4 +36,11 @@ Remove ambiguity in real short-lived Chromium `file://` Worker target cleanup an
 
 ## Handoff
 
-Implement one bounded reliability and incarnation evidence change before attempting further broad memory-peak claims. Retain original test protocol and sampled metrics unless proven unsafe. No task marked DONE before actual CI and exact-main acceptance. 
+Implement one bounded reliability and incarnation evidence change before attempting further broad memory-peak claims. Retain original test protocol and sampled metrics unless proven unsafe. No task marked DONE before actual CI and exact-main acceptance.
+
+## 2026-12-06 — #289 diagnostic continuation (not accepted)
+
+- Prior #441 head b3ce3386a8cd1ac9668746a16d0b66502abda56b: Core run 47623292794 12/12 SUCCESS; Independent not run. Linux actual dedicated target observed but exact blob URL identity unknown.
+- Intermediate Windows diagnostic, 2870 MiB free RAM / CPU 54%: first sampler and baseline both one service_worker. New controller-context service_workers 4A20DE801AF19E89D3BDA40E75ABB5C3 and FABF34FCC1EA4FF02496B93BBF7B2B15 remained after short-context target 81086AA72DD0AB74B65D5C100E03F18D disappeared. Global baseline predicate stayed false; unchanged 12s short-context timeout, exit 1. Held stage not reached, no valid artifact, external verifier NOT RUN. Direct evidence for this failure, not historical Linux held failure or #118 causality.
+- Diagnostic code now observes the actual sampler responses (no extra census poll), records only fixed URL comparison categories, and probes the held Worker nonce using bounded new dedicated targets in the known controller context. Positive nonce IDs are tracked separately and remain sticky; ambiguity, errors and detach status remain explicit. A singleton match is not proof that all other candidates were resolved or that detach succeeded. No Worker-to-PID inference or acceptance changes.
+- RED missing classification/export; GREEN 16/16 focused, syntax and diff check PASS. Real final nonce candidate Windows/Linux still required; Windows resource gate RAM >=2500 MiB, CPU <=75%. Do not merge this diagnostic state.
