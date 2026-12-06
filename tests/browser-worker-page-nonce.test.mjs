@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import * as control from '../tools/browser-worker-control-smoke.mjs';
 
@@ -10,7 +11,7 @@ const baseline=new Map([['old','worker']]);
 
 function fixture({targets=[held],values={held:true,other:false},missingContext=false,
   duplicate=false,disableFailure=false,wrongSession=false,missingAttachment=false,
-  unrelatedAttachment=false,contextCleared=false}={}){
+  unrelatedAttachment=false,unresolvedAttachment=false,contextCleared=false}={}){
   const calls=[],listeners=new Set();
   const event=(method,params,sessionId)=>{for(const f of listeners)f({method,params,...(sessionId?{sessionId}:{})});};
   const attach=t=>event('Target.attachedToTarget',{sessionId:'s-'+t.targetId,targetInfo:t});
@@ -23,6 +24,7 @@ function fixture({targets=[held],values={held:true,other:false},missingContext=f
           if(!missingAttachment)for(const t of targets)attach(t);
           if(duplicate)attach(targets[0]);
           if(unrelatedAttachment)attach(worker('foreign','outside'));
+          if(unresolvedAttachment)attach(worker('unlisted'));
         }else if(disableFailure)throw Error('PRIVATE '+nonce);
         return {};
       }
@@ -57,6 +59,7 @@ test('289 page route: explicit session/context match, unrelated targets never ev
   assert.equal(r.complete,true);
   assert.equal(r.autoAttachDisabled,true);
   assert.deepEqual(r.matchedIds,['held']);
+  assert.deepEqual(r.probes[0].proof,{sessionId:'s-held',contextId:7,contextUniqueId:'ctx-s-held',defaultMatch:true,explicitMatch:true,challengeSha256:createHash('sha256').update(nonce).digest('hex')});
   assert.deepEqual(f.calls.filter(c=>c.method==='Runtime.evaluate').map(c=>c.session),['s-held','s-held','s-other','s-other']);
   assert.equal(f.calls.some(c=>c.method==='Target.attachToTarget'),false);
 });
@@ -70,6 +73,7 @@ test('289 page route: ambiguity, unresolved candidate and invalid event scope fa
     {targets:[held],wrongSession:true},
     {targets:[held],contextCleared:true},
     {targets:[held],disableFailure:true},
+    {targets:[held],unresolvedAttachment:true},
   ]){
     const f=fixture(options),r=await probe(f,[controller,...options.targets]);
     assert.equal(r.ownedId,null,JSON.stringify(options));

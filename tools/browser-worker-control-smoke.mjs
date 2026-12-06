@@ -1,7 +1,8 @@
 // 003T/2b-2: independent real Chromium file:// Worker visibility control.
 // Intentionally diagnostic: target IDs are not PIDs; samples are not a RAM peak.
 import {existsSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
+const nonceDigest=value=>createHash('sha256').update(value,'utf8').digest('hex');
 import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import {pathToFileURL,fileURLToPath} from 'node:url';
 import {createBrowserRendererHeapSampler} from './browser-renderer-heap-sampler.mjs';
 import {createBrowserWorkerTargetTracker} from './browser-worker-target-census.mjs';
 import {validateBrowserSamplingTiming} from './browser-sampling-timing.mjs';
+import {validateWorkerControlEvidenceV2} from './browser-worker-control-evidence-v2.mjs';
 
 const workerTypes=new Set(['worker','shared_worker','service_worker']);
 const assert=(condition,message)=>{if(!condition)throw new Error('003T Chromium control: '+message);};
@@ -34,6 +36,57 @@ export function workerTargetsMatchBaseline(infos,baseline,targetPageId){
   const current=infos.filter(info=>workerTypes.has(info.type));
   return current.length===baseline.size &&
     current.every(info=>baseline.get(info.targetId)===info.type);
+}
+
+// #289: the disposable context is the ownership boundary, not the global
+// Worker count. Keep every observed context target ID sticky even if CDP
+// subsequently drops or changes its type/context metadata.
+export function createShortContextLifecycle(baseline,controllerId,contextId,pageId){
+  const known=v=>typeof v==='string'&&v.length>0;
+  const validate=infos=>{
+    workerTargetsMatchBaseline(infos,new Map(),controllerId);
+    assert(infos.length<=2048,'too many short-context targets');
+  };
+  validate(baseline);
+  const controllerContext=baseline.find(t=>t.targetId===controllerId).browserContextId;
+  assert(known(controllerContext)&&known(contextId)&&contextId!==controllerContext&&
+    known(pageId)&&!baseline.some(t=>t.targetId===pageId||t.browserContextId===contextId),
+    'invalid isolated short-context identity');
+  const originalIds=new Set(baseline.map(t=>t.targetId));
+  const owned=new Set([pageId]);
+  let before=false,ack=false;
+  function observe(infos,requirePage){
+    validate(infos);
+    assert(infos.find(t=>t.targetId===controllerId).browserContextId===controllerContext,
+      'controller context identity changed');
+    if(requirePage)assert(infos.some(t=>t.targetId===pageId&&t.type==='page'&&
+      t.browserContextId===contextId),'isolated short-context page identity missing');
+    const scoped=infos.filter(t=>t.browserContextId===contextId);
+    assert(scoped.every(t=>!originalIds.has(t.targetId)),'baseline ID reused by isolated context');
+    for(const t of scoped)owned.add(t.targetId);
+    const unresolved=infos.some(t=>!originalIds.has(t.targetId)&&!owned.has(t.targetId)&&
+      !known(t.browserContextId));
+    return {present:infos.some(t=>owned.has(t.targetId)),unresolved};
+  }
+  return {
+    observeBeforeDisposal(infos){
+      assert(!ack,'short-context observation after disposal ACK');
+      const observed=observe(infos,true);
+      assert(!observed.unresolved,'unresolved short-context target candidate');
+      before=true;
+    },
+    acknowledgeDisposal(){
+      assert(before&&!ack,'invalid short-context disposal ACK');
+      ack=true;
+    },
+    isDisposed(infos,contextIds){
+      assert(Array.isArray(contextIds)&&contextIds.every(known)&&
+        new Set(contextIds).size===contextIds.length,'invalid browser context list');
+      const observed=observe(infos,false);
+      return before&&ack&&!contextIds.includes(contextId)&&!observed.present&&!observed.unresolved;
+    },
+    get observedIds(){return [...owned].sort();},
+  };
 }
 
 // Diagnostic-only: correlate the unique script URLs created by this harness in
@@ -158,7 +211,13 @@ export async function probePageHeldWorkerNonce(page,infos,baseline,controllerId,
     if(m.method==='Target.attachedToTarget'){
       const {sessionId,targetInfo}=m.params??{};
       const id=targetInfo?.targetId;
-      if(!eligible.has(id))return;
+      if(!eligible.has(id)){
+        // A newly attached dedicated target in this page scope, absent from
+        // the complete candidate census, is unresolved even if it later vanishes.
+        if(targetInfo?.type==='worker'&&!(baseline.get(id)==='worker')&&
+          (!known(targetInfo.browserContextId)||targetInfo.browserContextId===context))malformed=true;
+        return;
+      }
       if(!known(sessionId)||targetInfo.type!=='worker'||(m.sessionId??null)!==null||
         (known(targetInfo.browserContextId)&&targetInfo.browserContextId!==context)||
         attachments.has(id)||sessionOwners.has(sessionId)){malformed=true;return;}
@@ -190,7 +249,7 @@ export async function probePageHeldWorkerNonce(page,infos,baseline,controllerId,
     await page.send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true,
       filter:[{type:'worker',exclude:false},{exclude:true}]});
     for(const id of eligible){
-      let observation='unknown',stage='attach',failure=null;
+      let observation='unknown',stage='attach',failure=null,proof=null;
       const session=attachments.get(id);
       try{
         if(!session||malformed||detached.has(session))throw cdpError('protocol-error','invalid scoped attachment');
@@ -206,8 +265,9 @@ export async function probePageHeldWorkerNonce(page,infos,baseline,controllerId,
         if(first!==second||current.size!==1||current.get(contextId)!==uniqueId||detached.has(session)||malformed)
           throw cdpError('protocol-error','inconsistent Worker context');
         observation=second?'match':'mismatch';
+        proof={sessionId:session,contextId,contextUniqueId:uniqueId,defaultMatch:first,explicitMatch:second,challengeSha256:nonceDigest(nonce)};
       }catch(error){failure={stage,kind:safeCdpFailure(error)};}
-      probes.push({id,observation,...(failure?{failure}:{})});
+      probes.push({id,observation,...(proof?{proof}:{}),...(failure?{failure}:{})});
     }
   }catch(error){routeFailure=safeCdpFailure(error);}
   finally{
@@ -218,7 +278,8 @@ export async function probePageHeldWorkerNonce(page,infos,baseline,controllerId,
   }
   const matchedIds=probes.filter(p=>p.observation==='match').map(p=>p.id);
   const complete=!malformed&&!routeFailure&&autoAttachDisabled&&probes.length===eligible.size&&
-    probes.every(p=>p.observation!=='unknown')&&matchedIds.length===1;
+    probes.every(p=>p.observation!=='unknown')&&matchedIds.length===1&&
+    new Set(probes.map(p=>p.proof?.contextUniqueId)).size===probes.length;
   return {scope,probes,matchedIds,ambiguous:matchedIds.length>1,autoAttachDisabled,complete,
     ownedId:complete?matchedIds[0]:null,...(routeFailure?{routeFailure}:{})};
 }
@@ -441,7 +502,14 @@ async function runControl(){
     const baselineCount=baselineIds.size;
     let lastCensus='', diagnosticShortContext=null, shortScriptUrl=null, heldScriptUrl=null;
     const matchedIds={short:new Set(),held:new Set()},nonceMatchedIds=new Set();
-    function diagnose(phase,infos){
+    const observations=[];
+    function diagnose(phase,infos,contextIds){
+      assert(observations.length<1024,'too many control observations');
+      const safeTargets=Array.isArray(infos)?infos.map(t=>({targetId:t?.targetId,type:t?.type,
+        browserContextId:t?.browserContextId??null,
+        shortUrlExact:typeof shortScriptUrl==='string'&&t?.type==='worker'&&t.url===shortScriptUrl,
+        heldUrlExact:typeof heldScriptUrl==='string'&&t?.type==='worker'&&t.url===heldScriptUrl})):null;
+      observations.push({phase,targets:safeTargets,...(contextIds!==undefined?{contextIds}:{})});
       let census;
       try{
         census=describeControlTargetIdentities(infos,baselineIds,target.id,{
@@ -463,23 +531,18 @@ async function runControl(){
     firstSamplerTargets=null;
     diagnose('baseline',baselineSnapshot);
     logSamplerTargets=(phase,infos)=>diagnose('sampler-'+phase,infos);
-    async function getDiagnosticTargets(phase){
+    async function getDiagnosticTargets(phase,contextIds){
       let infos;
       try{infos=await getTargets(root);}
       catch(error){
+        diagnose(phase,null,contextIds);
         const key=JSON.stringify({phase,snapshot:'unavailable'});
         if(key!==lastCensus)console.log('ZPE289 '+key);
         lastCensus=key;
         throw error;
       }
-      diagnose(phase,infos);
+      diagnose(phase,infos,contextIds);
       return infos;
-    }
-    async function atBaseline(){
-      const infos=await getDiagnosticTargets(heldScriptUrl===null?
-        'waiting-for-short-baseline':'waiting-for-held-baseline');
-      return workerTargetsMatchBaseline(infos,baselineIds,target.id)&&
-        !infos.some(t=>nonceMatchedIds.has(t.targetId));
     }
     // A self-closing Worker may remain listed by CDP long after the message and
     // terminate() acknowledge. Isolate this ephemeral control in a disposable
@@ -495,6 +558,7 @@ async function runControl(){
     });
     assert(typeof opened?.targetId==='string' && opened.targetId,
       'isolated short-Worker page target missing');
+    const shortScope=createShortContextLifecycle(baselineSnapshot,target.id,shortContextId,opened.targetId);
     const shortTarget=await until('isolated file page target',async()=>{
       const res=await fetch(origin+'/json/list');
       const list=await res.json();
@@ -505,31 +569,56 @@ async function runControl(){
     await shortPage.send('Runtime.enable');
     await until('isolated file page ready',async()=>
       evalPage(shortPage,'document.readyState === "complete"'));
+    const createdContexts=await root.send('Target.getBrowserContexts');
+    assert(Array.isArray(createdContexts?.browserContextIds)&&createdContexts.browserContextIds.includes(shortContextId),
+      'created short context missing from enumeration');
+    shortScope.observeBeforeDisposal(await getDiagnosticTargets('short-context-created',createdContexts.browserContextIds));
     // The transient Worker is independently acknowledged, but may fall entirely
     // between samples. The original controller page stays alive throughout.
-    shortScriptUrl=await evalPage(shortPage,'(() => { window.__zpeControl={shortDone:false}; const s="self.postMessage(1);self.close()"; const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"})); const w=new Worker(u); w.onmessage=()=>{window.__zpeControl.shortDone=true;w.terminate();URL.revokeObjectURL(u)}; return u; })()');
-    await until('short Worker acknowledgement',()=>evalPage(shortPage,
-      'window.__zpeControl?.shortDone===true'));
-    await getDiagnosticTargets('before-short-context-disposal');
+    const shortNonce=randomUUID();
+    const shortScript='self.postMessage('+JSON.stringify(shortNonce)+');self.close()';
+    shortScriptUrl=await evalPage(shortPage,'(() => { window.__zpeControl={shortDone:null}; const s='+JSON.stringify(shortScript)+'; const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"})); const w=new Worker(u); w.onmessage=e=>{window.__zpeControl.shortDone=e.data;w.terminate();URL.revokeObjectURL(u)}; return u; })()');
+    const shortAck=await until('short Worker acknowledgement',async()=>{
+      const observed=await evalPage(shortPage,'window.__zpeControl?.shortDone');
+      return observed===shortNonce?observed:false;
+    });
+    const beforeContexts=await root.send('Target.getBrowserContexts');
+    assert(Array.isArray(beforeContexts?.browserContextIds)&&beforeContexts.browserContextIds.includes(shortContextId),
+      'short context missing before disposal');
+    shortScope.observeBeforeDisposal(await getDiagnosticTargets('before-short-context-disposal',beforeContexts.browserContextIds));
     await root.send('Target.disposeBrowserContext',{browserContextId:shortContextId});
+    shortScope.acknowledgeDisposal();
     shortContextId=null;
     shortPage.close();
     shortPage=null;
-    await until('short Worker context removed from CDP',atBaseline);
+    await until('short Worker context removed from CDP',async()=>{
+      let contexts;
+      try{contexts=await root.send('Target.getBrowserContexts');}
+      catch(error){diagnose('waiting-for-short-context',null,null);throw error;}
+      const infos=await getDiagnosticTargets('waiting-for-short-context',contexts?.browserContextIds);
+      return shortScope.isDisposed(infos,contexts?.browserContextIds);
+    });
+    console.log('ZPE289 '+JSON.stringify({phase:'short-context-disposed',disposalAcknowledged:true,observedIds:shortScope.observedIds}));
     samplePhase='short-worker-missed';
     await sampler.snapshot('short-worker-missed');
     const gap=createBrowserWorkerTargetTracker();
     gap.observe(await getDiagnosticTargets('gap-before'),'gap-before');
     // Deliberately skip exactly one read: negative *injected* coverage control.
     gap.noteMissingSnapshot('gap-injected');
+    observations.push({phase:'gap-injected',targets:null});
     console.log('ZPE289 '+JSON.stringify({phase:'gap-injected',snapshot:'deliberately-skipped'}));
     const heldNonce=randomUUID();
     const heldScript='self.__zpeHeldNonce='+JSON.stringify(heldNonce)+';self.payload=new Uint8Array(8*1024*1024);for(let i=0;i<self.payload.length;i+=4096)self.payload[i]=1;self.postMessage(self.__zpeHeldNonce);setInterval(()=>{},1000)';
     heldScriptUrl=await evalPage(page,'(() => {window.__zpeControl={longReady:false};const s='+JSON.stringify(heldScript)+';const u=URL.createObjectURL(new Blob([s],{type:"text/javascript"}));const w=new Worker(u);window.__zpeControl.longWorker=w;window.__zpeControl.longUrl=u;w.onmessage=e=>{window.__zpeControl.longReady=e.data};return u})()');
-    await until('live Worker acknowledgement',()=>evalPage(page,'window.__zpeControl?.longReady==='+JSON.stringify(heldNonce)));
+    const heldAck=await until('live Worker acknowledgement',async()=>{
+      const observed=await evalPage(page,'window.__zpeControl?.longReady');
+      return observed===heldNonce?observed:false;
+    });
     await until('live real CDP Worker target',async()=>{
       const infos=await getDiagnosticTargets('waiting-for-live');
-      return infos.some(t=>workerTypes.has(t.type) && !baselineIds.has(t.targetId));
+      workerTargetsMatchBaseline(infos,baselineIds,target.id);
+      return infos.some(t=>t.type==='worker'&&!baselineIds.has(t.targetId)&&
+        t.browserContextId===baselineSnapshot.find(t=>t.targetId===target.id).browserContextId);
     });
     gap.observe(await getDiagnosticTargets('gap-after'),'gap-after');
     samplePhase='control-worker-live';
@@ -539,8 +628,18 @@ async function runControl(){
     for(const id of nonceProbe.matchedIds)nonceMatchedIds.add(id);
     console.log('ZPE289 '+JSON.stringify({phase:'held-nonce-probe',route:'page-auto-attach',...nonceProbe}));
     assert(nonceProbe.complete&&nonceProbe.ownedId!==null,'owned held Worker identity unresolved');
-    await evalPage(page,'(() => {window.__zpeControl.longWorker.terminate();URL.revokeObjectURL(window.__zpeControl.longUrl);return true})()');
-    await until('terminated target absent from CDP',atBaseline);
+    const verifiedTargets=await getDiagnosticTargets('held-probe-verified');
+    workerTargetsMatchBaseline(verifiedTargets,baselineIds,target.id);
+    assert(verifiedTargets.some(t=>t.targetId===nonceProbe.ownedId&&t.type==='worker'&&
+      t.browserContextId===baselineSnapshot.find(t=>t.targetId===target.id).browserContextId),
+      'owned held Worker absent after nonce proof');
+    const terminateAcknowledged=await evalPage(page,'(() => {window.__zpeControl.longWorker.terminate();URL.revokeObjectURL(window.__zpeControl.longUrl);return true})()');
+    assert(terminateAcknowledged===true,'missing held terminate acknowledgement');
+    await until('terminated target absent from CDP',async()=>{
+      const infos=await getDiagnosticTargets('waiting-for-held-gone');
+      workerTargetsMatchBaseline(infos,baselineIds,target.id);
+      return !infos.some(t=>nonceMatchedIds.has(t.targetId)||matchedIds.held.has(t.targetId));
+    });
     samplePhase='control-worker-gone';
     await sampler.snapshot('control-worker-gone');
     samplePhase='finished';
@@ -557,17 +656,23 @@ async function runControl(){
       linuxProcessRss:full.linuxProcessRss,
     };
     const result={
-      kind:'zpe-independent-chromium-worker-control-v1',
-      schemaVersion:1,origin:'real Chromium file:// temporary page',
+      kind:'zpe-independent-chromium-worker-control-v2',
+      schemaVersion:2,origin:'real Chromium file:// temporary page',
       control:{baselineWorkerTargetCount:baselineCount,
         ephemeralMessageAcknowledged:true,workerReadyAcknowledged:true,
         controlledLiveTargetObserved:true,controlledAbsentAfterTerminate:true,
         periodicPollingDisabled:true,gapMethod:'deliberately-skipped-cdp-target-snapshot'},
+      identity:{controllerId:target.id,controllerContextId:baselineSnapshot.find(t=>t.targetId===target.id).browserContextId,
+        shortPageId:opened.targetId,shortContextId:diagnosticShortContext,shortObservedIds:shortScope.observedIds,
+        disposalAcknowledged:true,terminateAcknowledged,
+        acknowledgements:{short:{source:'short-page-message',expectedSha256:nonceDigest(shortNonce),observedSha256:nonceDigest(shortAck)},
+          held:{source:'controller-page-message',expectedSha256:nonceDigest(heldNonce),observedSha256:nonceDigest(heldAck)}},
+        heldProbe:nonceProbe,observations},
       memory,injectedGap:gap.report(),trueOperationPeakKnown:false,
       workerPidMapping:'unknown',
-      limitations:'Real target visibility and intentional read gap control. The short-lived Worker acknowledged execution in a disposed isolated browser context, but appeared in neither boundary snapshot. Target IDs do not map to Linux PIDs. /proc RSS is sequential, PID reuse and lifetime HWM are not operation peak proof.',
+      limitations:'Real target visibility and intentional read gap control. The short-lived Worker acknowledged execution in a disposed isolated browser context; complete sampled boundaries establish scoped target absence, not continuous absence. Target IDs do not map to Linux PIDs. /proc RSS is sequential, PID reuse and lifetime HWM are not operation peak proof.',
     };
-    validateIndependentWorkerControlEvidence(result);
+    validateWorkerControlEvidenceV2(result);
     return result;
   }finally{
     shortPage?.close();
@@ -585,7 +690,7 @@ async function main(){
   if(process.argv[2]==='--verify'){
     assert(process.argv.length===4,'expected --verify FILE');
     const evidence=JSON.parse(await readFile(process.argv[3],'utf8'));
-    validateIndependentWorkerControlEvidence(evidence);
+    validateWorkerControlEvidenceV2(evidence);
     console.log('003T independent Worker control artifact PASS');
     return;
   }

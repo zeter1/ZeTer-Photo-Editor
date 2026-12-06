@@ -1,4 +1,5 @@
 import test from 'node:test';
+import * as control from '../tools/browser-worker-control-smoke.mjs';
 import assert from 'node:assert/strict';
 import {validateIndependentWorkerControlEvidence,workerTargetsMatchBaseline,describeControlTargetIdentities,probeHeldWorkerNonce} from '../tools/browser-worker-control-smoke.mjs';
 import {createBrowserWorkerTargetTracker} from '../tools/browser-worker-target-census.mjs';
@@ -296,4 +297,39 @@ test('289 diagnostic: sanitized probe failures distinguish attach, evaluate and 
   assert.deepEqual(result.matchedIds,['detach-error']);
   assert.equal(JSON.stringify(result).includes('PRIVATE'),false);
   assert.equal(JSON.stringify(result).includes(nonce),false);
+});
+
+test('289 short scope: disposal ACK and sticky context targets, not unrelated controller churn',()=>{
+  const page={targetId:'page',type:'page',browserContextId:'main'};
+  const shortPage={targetId:'short-page',type:'page',browserContextId:'short'};
+  const shortService={targetId:'short-service',type:'service_worker',browserContextId:'short'};
+  const other={targetId:'other-service',type:'service_worker',browserContextId:'main'};
+  const scope=control.createShortContextLifecycle([page],page.targetId,'short',shortPage.targetId);
+  scope.observeBeforeDisposal([page,shortPage,shortService,other]);
+  assert.equal(scope.isDisposed([page,other],[]),false,'missing disposal ACK');
+  scope.acknowledgeDisposal();
+  assert.equal(scope.isDisposed([page,other],['short']),false,'context still listed');
+  assert.equal(scope.isDisposed([page,other,{targetId:'short-service',type:'other'}],[]),false,'sticky ID despite metadata change');
+  assert.equal(scope.isDisposed([page,other],[]),true);
+  assert.deepEqual(scope.observedIds.sort(),['short-page','short-service']);
+  assert.equal(scope.isDisposed([page,other,{...shortPage,browserContextId:'main'}],[]),false);
+});
+test('289 short scope: incomplete, duplicate, ambiguous or unknown context snapshots fail closed',()=>{
+  const page={targetId:'page',type:'page',browserContextId:'main'};
+  const shortPage={targetId:'short-page',type:'page',browserContextId:'short'};
+  const make=()=>control.createShortContextLifecycle([page],page.targetId,'short',shortPage.targetId);
+  assert.throws(()=>control.createShortContextLifecycle([page],page.targetId,'main',shortPage.targetId));
+  assert.throws(()=>make().observeBeforeDisposal([page]));
+  assert.throws(()=>make().observeBeforeDisposal([page,{...shortPage,browserContextId:'main'}]));
+  const scope=make();
+  scope.observeBeforeDisposal([page,shortPage]);
+  scope.acknowledgeDisposal();
+  assert.throws(()=>scope.isDisposed([page,page],[]));
+  assert.throws(()=>scope.isDisposed([],[]));
+  assert.throws(()=>scope.isDisposed([page],null));
+  assert.throws(()=>scope.isDisposed([page],['foreign','foreign']));
+  assert.equal(scope.isDisposed([page,{targetId:'unknown',type:'worker'}],[]),false);
+  assert.equal(scope.isDisposed([page,{targetId:'late',type:'service_worker',browserContextId:'short'}],[]),false);
+  assert.equal(scope.isDisposed([page,{targetId:'late',type:'other',browserContextId:'main'}],[]),false);
+  assert.equal(scope.isDisposed([page],[]),true);
 });
