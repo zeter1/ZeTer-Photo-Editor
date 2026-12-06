@@ -12,6 +12,7 @@ import {createBrowserRendererHeapSampler} from './browser-renderer-heap-sampler.
 import {createBrowserWorkerTargetTracker} from './browser-worker-target-census.mjs';
 import {validateBrowserSamplingTiming} from './browser-sampling-timing.mjs';
 import {validateWorkerControlEvidenceV2} from './browser-worker-control-evidence-v2.mjs';
+import {cleanupBrowserProfile,withBrowserCleanup} from './browser-smoke-process.mjs';
 
 const workerTypes=new Set(['worker','shared_worker','service_worker']);
 const assert=(condition,message)=>{if(!condition)throw new Error('003T Chromium control: '+message);};
@@ -461,7 +462,7 @@ async function runControl(){
   const dir=await mkdtemp(path.join(tmpdir(),'zpe-003t-control-'));
   const html=path.join(dir,'control.html');
   let browser=null,root=null,page=null,shortPage=null,shortContextId=null;
-  try{
+  return withBrowserCleanup(async()=>{
     await writeFile(html,'<!doctype html><html><meta charset="utf-8"><title>003T control</title><body>Worker visibility control</body></html>');
     const chrome=findChrome();
     browser=spawn(chrome,['--headless=new','--no-sandbox','--disable-gpu',
@@ -674,16 +675,17 @@ async function runControl(){
     };
     validateWorkerControlEvidenceV2(result);
     return result;
-  }finally{
+  },()=>withBrowserCleanup(async()=>{
     shortPage?.close();
     if(shortContextId && root){
       try{await root.send('Target.disposeBrowserContext',{browserContextId:shortContextId});}
       catch { /* Original failure remains authoritative; browser shutdown cleans up. */ }
     }
     page?.close();root?.close();
-    if(browser && browser.exitCode===null)browser.kill('SIGTERM');
-    await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100});
-  }
+  },async()=>{
+    if(browser)await cleanupBrowserProfile(browser,dir);
+    else await rm(dir,{recursive:true,force:true,maxRetries:4,retryDelay:100});
+  }));
 }
 
 async function main(){
@@ -700,4 +702,4 @@ async function main(){
   console.log('003T real Chromium file:// Worker control PASS; operation peak and Worker PID unknown');
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(path.resolve(process.argv[1])).href)
-  main().catch(error=>{console.error(error.stack||String(error));process.exitCode=1;});
+  main().catch(error=>{console.error(error);process.exitCode=1;});
