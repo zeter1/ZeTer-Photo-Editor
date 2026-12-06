@@ -1,3 +1,4 @@
+import { getAvailableLocalStorage } from '../core/local-storage.js';
 import { createSamEngine } from './sam-runtime.js';
 
 export const BACKGROUND_MODELS=Object.freeze([
@@ -6,7 +7,7 @@ export const BACKGROUND_MODELS=Object.freeze([
 
 // Each vetted model owns a separate fixed-key cache. Existing SlimSAM installs
 // survive; switching choice never redirects a command already in progress.
-export function createBackgroundModels({gpu,storage=globalThis.localStorage,engineFactory=createSamEngine}={}){
+export function createBackgroundModels({gpu,storage=getAvailableLocalStorage(),engineFactory=createSamEngine}={}){
   const key='zeter-background-removal-choice-v1',engines=new Map(BACKGROUND_MODELS.map(model=>[model.id,engineFactory({gpu,square:model.square})]));
   let selected='sam2';try{const saved=storage?.getItem(key);if(engines.has(saved))selected=saved;}catch{}
   const selectedModel=()=>BACKGROUND_MODELS.find(model=>model.id===selected),getEngine=id=>engines.get(id);

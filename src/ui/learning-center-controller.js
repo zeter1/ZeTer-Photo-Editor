@@ -1,3 +1,5 @@
+import { getAvailableLocalStorage } from '../core/local-storage.js';
+
 export const LEARNING_CENTER_STORAGE_KEY = 'zeter-photo-editor.learning-center.v1';
 
 export const LEARNING_LESSONS = Object.freeze([
@@ -748,7 +750,7 @@ export function renderLearningCenterHtml(value, activeLessonId=null) {
   return '<div class="learning-center-shell" data-learning-root><section class="learning-hero"><div class="learning-hero-copy"><span class="learning-eyebrow">Понять → сделать → проверить → закрепить</span><h2>Прокачка ZeTer Photo Editor</h2><p>10 практических уроков с ментальными моделями, реальной практикой, проверкой знаний и самопроверкой мастерства. Центр не выдаёт «зачёт» за чтение — урок завершается после практики и понимания.</p><div class="learning-level-progress">'+levelProgress.map(item=>'<span><strong>'+escapeHtml(item.level)+'</strong><small>'+item.completed+'/'+item.total+'</small></span>').join('')+'</div></div>'+
     '<div class="learning-progress-panel"><div class="learning-progress-row"><strong data-learning-progress-text>'+summary.completed+' / '+summary.total+' уроков</strong><span>'+summary.percent+'%</span></div><div class="learning-progress-bar" role="progressbar" aria-label="Прогресс обучения" aria-valuemin="0" aria-valuemax="'+summary.total+'" aria-valuenow="'+summary.completed+'"><span style="width:'+summary.percent+'%"></span></div><div class="learning-progress-metrics"><span>Практика <strong data-learning-practice-progress>'+practice.completed+'/'+practice.total+'</strong></span><span>Проверки <strong data-learning-quiz-progress>'+state.quizPassed.length+'/'+LEARNING_LESSONS.length+'</strong></span></div><div class="learning-progress-actions"><button type="button" class="primary-button" data-learning-action="continue">'+(nextId?'Продолжить: '+escapeHtml(nextLesson.title):'Повторить итоговый проект')+'</button><button type="button" class="secondary-button" data-learning-action="reset">Сбросить прогресс</button></div><small>Прогресс, практика и зачёты хранятся только локально в этом браузере.</small></div></section><div class="learning-layout"><nav class="learning-nav" aria-label="Уроки центра обучения">'+navHtml(state,activeId)+'</nav><div class="learning-content">'+lessonHtml(state,activeId)+'</div></div></div>';
 }
-export function createLearningCenterController({showInfoModal,storage=globalThis.localStorage,documentTarget=globalThis.document,windowTarget=globalThis.window}={}) {
+export function createLearningCenterController({showInfoModal,storage=getAvailableLocalStorage(),documentTarget=globalThis.document,windowTarget=globalThis.window}={}) {
   if(typeof showInfoModal!=='function')throw new Error('Learning Center requires showInfoModal');
   function show() {
     const helpButton=documentTarget?.querySelector?.('.menu-button[data-menu="help"]'); helpButton?.focus?.();

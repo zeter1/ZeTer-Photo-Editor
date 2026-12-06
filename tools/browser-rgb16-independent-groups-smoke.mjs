@@ -1,0 +1,127 @@
+
+import {createPixelBuffer,deserializePixelBufferSource} from '../src/core/pixel-buffer.js';
+import {encodePsd,decodePsd} from '../src/formats/psd.js';
+
+// Real file:// Chromium journey using a synthetic, non-8-bit-aligned RGB16 fixture.
+export async function verifyRgb16IndependentGroupsUi(client,harness){
+  for(const [aMode,bMode] of [['multiply','screen'],['overlay','hard-light'],['hard-light','overlay']]){
+    await verifyPair(client,harness,aMode,bMode);
+  }
+}
+
+async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode){
+  const run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
+  const root=[20001,30003,40005,65535],a=[40007,20009,10011,65535],mid=[10013,40015,20017,65535],b=[50019,10021,30023,65535];
+  // PSD stores opacity as a byte. Use 128/255 throughout to avoid pretending
+  // that a file round-trip preserves a non-representable 0.5 opacity.
+  const blend=(v,s,mode)=>{
+    const M=65535;
+    switch(mode){
+      case 'multiply':return v*s/M;
+      case 'screen':return v+s-v*s/M;
+      case 'overlay':return v<32768?2*v*s/M:M-2*(M-v)*(M-s)/M;
+      case 'hard-light':return s<32768?2*v*s/M:M-2*(M-v)*(M-s)/M;
+      default:return s;
+    }
+  };
+  const expected=mode=>root.slice(0,3).map((v,i)=>{
+    const afterA=Math.round(blend(v,a[i],aMode));
+    const afterMid=Math.round(afterA+(mid[i]-afterA)*128/255);
+    return Math.round(blend(afterMid,b[i],mode));
+  }).concat(65535);
+  const pixels=words=>createPixelBuffer({width:2,height:2,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(Array.from({length:4},()=>words).flat())});
+  const raster=(name,words,groupKey=null,opacity=1)=>({name,groupKey,x:0,y:0,width:2,height:2,pixelBuffer:pixels(words),blendMode:'source-over',opacity,visible:true});
+  const fixture=encodePsd({width:2,height:2,bitsPerChannel:16,colorMode:3,
+    groups:[{key:'a',name:'Independent A',blendMode:aMode,opacity:1,visible:true},{key:'b',name:'Independent B',blendMode:'source-over',opacity:1,visible:true}],
+    layers:[raster('B native',b,'b'),raster('Middle native',mid,null,128/255),raster('A native',a,'a'),raster('Root native',root)],
+    compositePixelBuffer:pixels(expected('source-over'))});
+  assert(await evaluate(client,`(()=>{
+    const bytes=Uint8Array.from(atob(${JSON.stringify(Buffer.from(fixture).toString('base64'))}),c=>c.charCodeAt(0));
+    const t=new DataTransfer();t.items.add(new File([bytes],'rgb16-independent.psd',{type:'image/vnd.adobe.photoshop'}));
+    const input=document.querySelector('#fileInput');input.files=t.files;window.confirm=()=>true;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+  })()`),'independent RGB16 import dispatch');
+  const preview=async mode=>{
+    const actual=await evaluate(client,"Array.from(document.querySelector('#editorCanvas').getContext('2d').getImageData(0,0,1,1).data)");
+    return JSON.stringify(actual)===JSON.stringify(expected(mode).map(v=>Math.round(v/257)));
+  };
+  const groupMode=()=>evaluate(client,"[...document.querySelectorAll('.layer-group-name')].find(x=>x.textContent.includes('Independent B'))?.title || ''");
+  await waitFor('independent groups native import',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent?.startsWith('PSD/PSB импортирован') && document.querySelectorAll('.layer-group-row').length===2 && document.querySelector('#editorCanvas').width===2")&&await preview('source-over'),16000);
+  assert(await run(mode=>{
+    const row=[...document.querySelectorAll('.layer-group-row')].find(x=>x.textContent.includes('Independent B'));
+    if(!row)return false;
+    row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:30,clientY:30}));
+    const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('Параметры группы'));
+    if(!action||action.disabled)return false;action.click();
+    const form=document.querySelector('.modal[aria-label="Параметры группы"]');
+    if(!form?.elements?.blendMode)return false;
+    form.elements.blendMode.value=mode;form.elements.opacity.value='100';form.requestSubmit();return true;
+  },bMode),'actual independent B Properties '+bMode);
+  await waitFor('independent '+bMode+' preview',async()=> (await groupMode()).includes(bMode)&&await preview(bMode),12000);
+  await evaluate(client,"document.querySelector('#undoBtn').click()");
+  await waitFor('independent Undo',async()=> (await groupMode()).includes('source-over')&&await preview('source-over'),12000);
+  await evaluate(client,"document.querySelector('#redoBtn').click()");
+  await waitFor('independent Redo',async()=> (await groupMode()).includes(bMode)&&await preview(bMode),12000);
+  assert(await run(()=>{
+    const state={downloads:[],urls:new Map(),url:URL.createObjectURL,click:HTMLAnchorElement.prototype.click};
+    window.__rgb16IndependentCapture=state;
+    URL.createObjectURL=function(blob,...args){const url=state.url.call(URL,blob,...args);if(blob instanceof Blob)state.urls.set(url,blob);return url;};
+    HTMLAnchorElement.prototype.click=function(...args){const blob=state.urls.get(this.href);if(blob&&this.download)state.downloads.push({blob,name:this.download});return state.click.apply(this,args);};
+    return true;
+  }),'capture actual downloads');
+  try{
+    assert(await run(()=>{
+      document.querySelector('[data-menu="file"]').click();
+      const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('Сохранить проект'));
+      if(!action||action.disabled)return false;action.click();return true;
+    }),'independent save project');
+    const saved=()=>run(async()=>{
+      const item=window.__rgb16IndependentCapture.downloads.find(d=>d.name.toLowerCase().endsWith('.zpe'));
+      return item?JSON.parse(await item.blob.text()):null;
+    });
+    await waitFor('independent saved ZPE',async()=>Boolean(await saved()),12000);
+    const project=await saved(),ga=project.groups.find(g=>g.name==='Independent A'),gb=project.groups.find(g=>g.name==='Independent B');
+    assert(ga?.blendMode===aMode&&gb?.blendMode===bMode&&!ga.parentGroupId&&!gb.parentGroupId,'independent ZPE hierarchy');
+    for(const [name,words,groupId] of [['A native',a,ga.id],['B native',b,gb.id],['Middle native',mid,null],['Root native',root,null]]){
+      const layer=project.layers.find(l=>l.name===name);
+      assert((layer?.groupId||null)===groupId&&JSON.stringify([...deserializePixelBufferSource(layer.highDepthSource).data.slice(0,4)])===JSON.stringify(words),'ZPE exact '+name);
+    }
+    assert(await run(()=>{
+      const item=window.__rgb16IndependentCapture.downloads.find(d=>d.name.toLowerCase().endsWith('.zpe'));
+      if(!item)return false;const t=new DataTransfer();t.items.add(new File([item.blob],'independent-reopened.zpe',{type:'application/json'}));
+      const input=document.querySelector('#projectInput');input.files=t.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+    }),'independent reopen ZPE');
+    await waitFor('independent reopened ZPE',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent==='Проект открыт'")&&await preview(bMode),16000);
+    for(const [format,version] of [['psd',1],['psb',2]]){
+      assert(await evaluate(client,`(()=>{
+        document.querySelector('#exportQuickBtn').click();const modal=document.querySelector('form.modal'),field=modal?.elements?.format;
+        if(!field)return false;field.value=${JSON.stringify(format==='psd'?'image/vnd.adobe.photoshop':'psb')};modal.requestSubmit();return true;
+      })()`),format+' actual Export modal');
+      const download=()=>evaluate(client,`(async()=>{
+        const item=window.__rgb16IndependentCapture.downloads.find(d=>d.name.toLowerCase().endsWith('.'+${JSON.stringify(format)}));
+        if(!item)return null;return btoa(String.fromCharCode(...new Uint8Array(await item.blob.arrayBuffer())));
+      })()`);
+      await waitFor(format+' independent native download',async()=>Boolean(await download()),16000);
+      const bytes=Uint8Array.from(Buffer.from(await download(),'base64'));
+      const parsed=await decodePsd(bytes,{maxPixels:64,maxLayers:16});
+      assert(parsed.version===version&&parsed.bitsPerChannel===16&&parsed.layers.length===4&&parsed.groups.length===2,format+' independent editable structure');
+      const ag=parsed.groups.find(g=>g.name==='Independent A'),bg=parsed.groups.find(g=>g.name==='Independent B');
+      assert(ag?.blendMode===aMode&&bg?.blendMode===bMode&&!ag.parentKey&&!bg.parentKey,format+' two roots');
+      for(const [name,words,key] of [['A native',a,ag.key],['B native',b,bg.key],['Middle native',mid,null],['Root native',root,null]]){
+        const layer=parsed.layers.find(l=>l.name===name);
+        assert((layer?.groupKey||null)===key&&JSON.stringify([...layer.pixelBuffer.data.slice(0,4)])===JSON.stringify(words),format+' exact '+name);
+      }
+      const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-34,34);
+      const merged=[0,...expected(bMode).flatMap(v=>[v,v,v,v])];
+      assert(merged.every((v,i)=>raw.getUint16(i*2,false)===v),format+' exact raw composite words');
+      assert(await evaluate(client,`(()=>{
+        const item=window.__rgb16IndependentCapture.downloads.find(d=>d.name.toLowerCase().endsWith('.'+${JSON.stringify(format)}));
+        if(!item)return false;const t=new DataTransfer();t.items.add(new File([item.blob],'independent-roundtrip.'+${JSON.stringify(format)},{type:'application/octet-stream'}));
+        const input=document.querySelector('#fileInput');input.files=t.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+      })()`),format+' native reimport');
+      await waitFor(format+' independent reimport',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent?.startsWith('PSD/PSB импортирован')")&&await preview(bMode),16000);
+      console.log(format.toUpperCase()+' independent RGB16 groups '+aMode+'/'+bMode+': exact merged/editable words, Properties, History, ZPE, reimport PASS');
+    }
+  }finally{
+    await run(()=>{const state=window.__rgb16IndependentCapture;if(state){URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16IndependentCapture;}return true;});
+  }
+}

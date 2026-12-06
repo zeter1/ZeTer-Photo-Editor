@@ -54,3 +54,22 @@ test('polygonal lasso lifecycle lives in the selection gesture controller while 
   assert.match(main, /selectionGestures\.finishPolygonSelection\(\)/);
   assert.match(main, /selectionGestures\.cancelPolygonDraft\(/);
 });
+test('long lasso and polygon bounds avoid the engine argument limit without mutating vertices', () => {
+  const points = Array.from({length:200_000}, (_, i) => ({x:i%37,y:i%19}));
+  points.push({x:-8,y:80});
+  const expected={x:-8,y:0,width:44,height:80};
+  for (const type of ['lasso','polygon']) {
+    assert.deepEqual(selectionBounds({type,points}),expected);
+    assert.deepEqual(points.at(-1),{x:-8,y:80});
+    assert.equal(points.length,200_001);
+  }
+});
+
+test('selection bounds preserve independent finite axes, sparse vertices, and signed zero', () => {
+  const points=[{x:NaN,y:4},,{x:-2,y:Infinity},{x:'5',y:'-3'}];
+  assert.deepEqual(selectionBounds({type:'lasso',points}),{x:-2,y:-3,width:7,height:7});
+  assert.equal(selectionBounds({type:'polygon',points:[{x:NaN,y:1}]}),null);
+  assert.equal(selectionBounds({type:'lasso',points:[]}),null);
+  const zero=selectionBounds({type:'lasso',points:[{x:0,y:0},{x:-0,y:-0}]});
+  assert.ok(Object.is(zero.x,-0)&&Object.is(zero.y,-0));
+});
