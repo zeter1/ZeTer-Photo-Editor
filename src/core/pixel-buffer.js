@@ -464,6 +464,51 @@ function compositeRgb16NonSeparable(mode, source, backdrop, out) {
   return out;
 }
 
+// A raster clipping stack modifies the base RGB, never its straight alpha.
+// Base mask, opacity and blend are applied once by the parent compositor.
+export function compositeNativeRgb16ClippingStack(base, clips) {
+  const valid=entry=>{
+    const b=entry.buffer;
+    return isPixelBuffer(b)&&b.model==='rgb'&&b.bitsPerChannel===16&&
+      String(b.colorSpace).toLowerCase()==='srgb'&&[3,4].includes(b.channels)&&
+      b.width>0&&b.height>0&&b.data instanceof Uint16Array&&b.data.length===b.width*b.height*b.channels&&
+      b.alphaMode===(b.channels===4?'straight':'none')&&
+      Number.isSafeInteger(entry.x)&&Number.isSafeInteger(entry.y)&&
+      (!entry.maskPixels||((entry.maskPixels instanceof Uint8Array||entry.maskPixels instanceof Uint8ClampedArray)&&entry.maskPixels.length===b.width*b.height*4));
+  };
+  if(!valid(base)||!clips.every(valid))throw new TypeError('Invalid native RGB16 clipping stack');
+  const required=base.buffer.width*base.buffer.height*8;
+  if(!Number.isSafeInteger(required)||required>MAX_HIGH_DEPTH_COMPOSITE_BYTES)throw new RangeError('Native RGB16 clipping budget exceeded');
+  const out=pixelBufferWithStraightAlpha(base.buffer);
+  const M=65535;
+  for(const entry of clips){
+    const src=entry.buffer, mode=entry.blendMode;
+    const nonsep=['color','hue','saturation','luminosity'].includes(mode);
+    if(!nonsep&&!HIGH_DEPTH_COMPOSITE_BLEND_MODES.has(mode))throw new TypeError('Unsupported native clipping blend');
+    const opacity=clampPreview01(entry.opacity??1);
+    const dx=entry.x-base.x,dy=entry.y-base.y;
+    const source=[0,0,0],backdrop=[0,0,0],blended=[0,0,0];
+    for(let y=Math.max(0,-dy);y<Math.min(src.height,out.height-dy);y++){
+      for(let x=Math.max(0,-dx);x<Math.min(src.width,out.width-dx);x++){
+        const pixel=y*src.width+x,si=pixel*src.channels,bi=((y+dy)*out.width+x+dx)*4;
+        if(!out.data[bi+3])continue;
+        const a=(src.channels===4?src.data[si+3]/M:1)*opacity*(entry.maskPixels?entry.maskPixels[pixel*4+3]/255:1);
+        if(a<=0)continue;
+        if(nonsep){
+          for(let c=0;c<3;c++){source[c]=src.data[si+c];backdrop[c]=out.data[bi+c];}
+          compositeRgb16NonSeparable(mode,source,backdrop,blended);
+        }
+        for(let c=0;c<3;c++){
+          const b=out.data[bi+c],s=src.data[si+c];
+          const v=nonsep?blended[c]:M*compositeBlendChannel(mode,b/M,s/M);
+          out.data[bi+c]=Math.round(Math.max(0,Math.min(M,b+(v-b)*a)));
+        }
+      }
+    }
+  }
+  return out;
+}
+
 function compositeBackgroundInto(buffer, background, targetLinear) {
   if (!background) return;
   const descriptor = Array.isArray(background) ? { rgba:background, colorSpace:'srgb' } : background;

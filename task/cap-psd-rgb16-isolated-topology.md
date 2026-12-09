@@ -1,6 +1,11 @@
 # CAP-PSD-NATIVE-RGB16-ISOLATED-TOPOLOGY
 
-2026-12-09 · P1 HIGH · CAP-16 / M3 · MUST · IN PROGRESS / LOCAL CANDIDATE
+2026-12-09 · P1 HIGH · CAP-16 / M3 · MUST · ACCEPTED (bounded)
+
+2026-12-09 — **#452 ACCEPTED (bounded)**, CAP-PSD-NATIVE-RGB16-ISOLATED-TOPOLOGY, v1.58.0 build 3a5514535f5381c0. Exact main b5ad22c844177ccc59ea3794a3df628431781bb4, tree f0bab04f39edc75b5914d8d1627839d5113ff3b1, equals local 8fc3d46466c27a6dc1818b1c328b57dcc65d8460, PR head 556bd5b00f4b44e0460e1f0724e51a2ed0c891fd and integration b733bf0311599e359dc049eb33c2380716cb7ad3. [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/452#issuecomment-7552715691), [Core](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48309951422), [Independent](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48309951165), push attempt 1, checkout SHA verified in all 13/13 jobs, 1957/1957 Node, 4 new Chromium format checks PASS. Fresh exact-main 39/39 ZIPs, 27,892,821 B, SHA-256/size/CRC, 253 JSON entries, 14 summaries/42 receipts, duplicate ledger, file and decoded source pins, independent Lr16/Lr32 and merged raw samples verified. Bounded isolated 32 groups/8 depth/all 16 modes; no clipping/adjustment/vector-mask/ICC/CMYK/HDR/pass-through extension. No measured peak RSS/Adobe parity/Windows full check. CAP-16 and PSD remain IN PROGRESS.
+
+Historical candidate records below are superseded.
+
 
 2026-12-09 — **#451 ACCEPTED (bounded)**, CAP-PSD-NATIVE-ROOT-RGB16-RASTER-BLEND, v1.57.0 build f228e2caf3739d45. Exact main aa673105d11ae4782e90e8bc0ce5bf960d542643, tree 1d643bffb0222ee42941451511f2a84c8b9fc48a equals verified integration d68cb9b142efb6f97747f31afaaae6d83afca0ec. [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/451#issuecomment-7551440720); [Core](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48300692812), [Independent](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48300692862), 13/13 jobs, 1952/1952 Node, eight new browser format checks, 39 ZIPs/27,894,294 bytes/253 JSON verified with API size/SHA256/CRC, 14 summaries/42 receipts and independent file pins. All 16 root raster modes in existing two isolated group topologies only. No Adobe parity, measured peak RSS, or Windows full check.
 

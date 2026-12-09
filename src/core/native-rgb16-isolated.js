@@ -4,7 +4,7 @@ import {
 } from './geometry.js';
 import { createRasterLayer, checkedCanvasSize, DEFAULT_LAYER_FILTERS, sanitizeFilters } from './state.js';
 import { applyMaskControlsAlpha, hexToRgb } from './pixels.js';
-import { deserializePixelBufferSource, compositePixelBufferLayers, MAX_HIGH_DEPTH_COMPOSITE_BYTES } from './pixel-buffer.js';
+import { deserializePixelBufferSource, compositePixelBufferLayers, compositeNativeRgb16ClippingStack, MAX_HIGH_DEPTH_COMPOSITE_BYTES } from './pixel-buffer.js';
 
 // Shared native raster preparation and bounded isolated-group compositor.
 // Export and eligible display preview consume the same typed group boundaries.
@@ -106,17 +106,19 @@ export function nativeRgb16IsolatedExactRequested(doc){
   const groups=doc.groups||[];
   const native=doc.layers.some(layer=>layer.highDepthSource?.model==='rgb'&&layer.highDepthSource.bitsPerChannel===16);
   // New multi-folder isolated requests must fail closed even when all modes are Normal.
-  return native&&((groups.length>2&&groups.some(group=>exactRgb16IsolatedModes.includes(group.blendMode)))||
+  return native&&(nativeRgb16ClippingRequested(doc)||(groups.length>2&&groups.some(group=>exactRgb16IsolatedModes.includes(group.blendMode)))||
     (groups.length===2&&groups.every(group=>exactRgb16IsolatedModes.includes(group.blendMode))&&
       doc.layers.some(layer=>!layer.groupId&&exactSeparableFolderModes.includes(layer.blendMode))));
 }
 // Bound recursion and metadata work independently of the pixel budget.
 const MAX_NATIVE_RGB16_GROUPS=32, MAX_NATIVE_RGB16_GROUP_DEPTH=8;
+export function nativeRgb16ClippingRequested(doc){return doc.layers.some(layer=>layer.clipping===true)||(doc.groups||[]).some(group=>group.clipping===true);}
 // Plan contiguous subtrees once; the layer array, not group declaration order,
 // determines bottom-to-top composition.
 export function nativeRgb16IsolatedGroup(exportDoc){
   const groups=exportDoc.groups||[];
-  if(!groups.length||groups.length>MAX_NATIVE_RGB16_GROUPS)return null;
+  const clipping=nativeRgb16ClippingRequested(exportDoc);
+  if((!groups.length&&!clipping)||groups.length>MAX_NATIVE_RGB16_GROUPS)return null;
   const modes=exactRgb16IsolatedModes;
   const byId=new Map(groups.map(group=>[group.id,group]));
   const ids=new Set(byId.keys());
@@ -161,6 +163,25 @@ export function nativeRgb16IsolatedGroup(exportDoc){
     if(!children.has(parent))children.set(parent,new Map());
     children.get(parent).set(intervals.get(group.id).first,group);
   }
+  if(clipping){
+    // A group boundary cannot be a raster base. Hidden bases remain structural
+    // bases, so their clips cannot attach to a different visible layer.
+    const check=parent=>{
+      const range=parent?intervals.get(parent.id):{first:0,last:exportDoc.layers.length-1};
+      const nested=children.get(parent?.id||null);
+      let base=false;
+      for(let i=range.first;i<=range.last;i++){
+        const group=nested?.get(i);
+        if(group){if(!check(group))return false;base=false;i=intervals.get(group.id).last;continue;}
+        const layer=exportDoc.layers[i];
+        if(layer.type!=='raster')return false;
+        if(layer.clipping===true){if(!base)return false;}
+        else base=true;
+      }
+      return true;
+    };
+    if(!check(null))return null;
+  }
   return {ids,byId,intervals,children,independent,activeGroupIds};
 }
 
@@ -186,13 +207,27 @@ export function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,pla
         i=plan.intervals.get(nested.id).last;
         continue;
       }
-      const item=planned[i], exported=prepared[i], layer=item.layer;
-      const layerGroupId=layer.groupId||null;
-      if(layerGroupId!==(parent?.id||null)||layer.visible===false||Number(layer.opacity??1)<=0)continue;
-      if(!item.nativePixelBuffer)throw new Error('Native RGB16 isolated group source unavailable');
-      entries.push({buffer:item.nativePixelBuffer,x:item.bounds.x,y:item.bounds.y,
-        opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
-        maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null});
+      const makeEntry=index=>{
+        const item=planned[index],exported=prepared[index],layer=item.layer;
+        if(!item.nativePixelBuffer)throw new Error('Native RGB16 isolated group source unavailable');
+        return {buffer:item.nativePixelBuffer,x:item.bounds.x,y:item.bounds.y,
+          opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
+          maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null};
+      };
+      const layer=planned[i].layer, layerGroupId=layer.groupId||null;
+      if(layerGroupId!==(parent?.id||null))continue;
+      if(layer.clipping===true)throw new Error('Unexpected orphan native RGB16 clipping layer');
+      const baseIndex=i,clips=[];
+      while(i<interval.last&&!children?.has(i+1)&&planned[i+1].layer.clipping===true&&
+        (planned[i+1].layer.groupId||null)===layerGroupId){
+        i++;
+        const clip=planned[i].layer;
+        if(clip.visible!==false&&Number(clip.opacity??1)>0)clips.push(i);
+      }
+      if(layer.visible===false||Number(layer.opacity??1)<=0)continue;
+      const entry=makeEntry(baseIndex);
+      if(clips.length)entry.buffer=compositeNativeRgb16ClippingStack(entry,clips.map(makeEntry));
+      entries.push(entry);
     }
     if(parent&&!entries.length)return null;
     return compositePixelBufferLayers(exportDoc.width,exportDoc.height,entries,parent?options:{...options,background:background.background});
@@ -210,6 +245,7 @@ export function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
   if(!Number.isSafeInteger(pixels)||pixels<=0)return Infinity;
   const hasMask=item=>item.mask&&(!preview||item.mask.enabled!==false);
   let bytes=pixels*(8*(groups.length+1)+(preview?8:0)+16*groups.filter(hasMask).length);
+  const clipping=nativeRgb16ClippingRequested(doc);
   for(const layer of doc.layers){
     const source=layer.highDepthSource;
     if(source?.model!=='rgb'||source.bitsPerChannel!==16||String(source.colorSpace).toLowerCase()!=='srgb'||
@@ -217,7 +253,7 @@ export function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
       ![3,4].includes(source.channels))return Infinity;
     const raw=source.width*source.height*source.channels*2;
     if(!Number.isSafeInteger(raw)||raw!==source.rawBytes)return Infinity;
-    bytes+=2*raw+(hasMask(layer)?16*source.width*source.height:0);
+    bytes+=2*raw+(hasMask(layer)?16*source.width*source.height:0)+(clipping?8*source.width*source.height:0);
     if(!Number.isSafeInteger(bytes))return Infinity;
   }
   return Number.isSafeInteger(bytes)?bytes:Infinity;
@@ -228,16 +264,17 @@ export function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
 export async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareMask}={}){
   if(rasterOverrides?.size || doc.colorProfile?.kind==='icc')return null;
   const groups=doc.groups||[];
-  if(groups.length<2)return null;
+  const clipping=nativeRgb16ClippingRequested(doc);
+  if(groups.length<2&&!clipping)return null;
   const plan=nativeRgb16IsolatedGroup(doc);
   if(!plan || highDepthCompositeBackground(doc).reason)return null;
-  if(groups.length===2&&!plan.independent&&!groups.some(group=>['color-dodge','color-burn',...exactNonSeparableFolderModes].includes(group.blendMode))&&
+  if(!clipping&&groups.length===2&&!plan.independent&&!groups.some(group=>['color-dodge','color-burn',...exactNonSeparableFolderModes].includes(group.blendMode))&&
     !doc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over'))return null;
   // Validate declared source sizes before allocating any decoded planes.
   if(nativeRgb16GroupWorkingBytes(doc,{preview:true})>NATIVE_RGB16_GROUP_PREVIEW_BYTES)return null;
   for(const layer of doc.layers){
     const source=layer.highDepthSource,preview=layer.highDepthPreview||{};
-    if(layer.clipping || (layer.vectorMask?.enabled!==false&&layer.vectorMask?.subpaths?.length) ||
+    if((layer.vectorMask?.enabled!==false&&layer.vectorMask?.subpaths?.length) ||
       layerNeedsSemanticRasterWarning(layer) || !Number.isInteger(Number(layer.x)) || !Number.isInteger(Number(layer.y)) ||
       source?.model!=='rgb' || source.bitsPerChannel!==16 || String(source.colorSpace).toLowerCase()!=='srgb' ||
       !Number.isSafeInteger(source.rawBytes) || source.rawBytes<=0 ||
