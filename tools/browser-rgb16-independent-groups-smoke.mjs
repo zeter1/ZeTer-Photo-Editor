@@ -11,13 +11,16 @@ export async function verifyRgb16IndependentGroupsUi(client,harness){
   for(const [aMode,bMode,edited,rasterMode] of [['multiply','screen','A','multiply'],['overlay','hard-light','B','color-dodge'],['color-dodge','screen','A','hue'],['screen','color','B','luminosity']]){
     await verifyPair(client,harness,aMode,bMode,edited,rasterMode);
   }
+  for(const [aMode,bMode,mode,topology] of [['multiply','screen','multiply','independent'],['screen','overlay','hue','independent'],['color-dodge','hue','luminosity','nested'],['color-dodge','hue','color-burn','nested']]){
+    await verifyPair(client,harness,aMode,bMode,'Middle',mode,topology);
+  }
 }
 
-async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B',rasterMode=null){
+async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B',rasterMode=null,topology='independent'){
   const targetMode=rasterMode||(edited==='A'?aMode:bMode);
   const run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
   const soft=[aMode,bMode].includes('soft-light');
-  const dodgeBurn=[aMode,bMode].some(m=>m==='color-dodge'||m==='color-burn');
+  const dodgeBurn=edited!=='Middle'&&[aMode,bMode].some(m=>m==='color-dodge'||m==='color-burn');
   const root=dodgeBurn?[0,65535,1,65535]:soft?[16383,16384,50005,65535]:[20001,30003,40005,65535];
   const a=dodgeBurn?[65535,0,65534,65535]:soft?[50007,60009,32767,65535]:[40007,20009,10011,65535];
   const mid=dodgeBurn?[0,65535,1,65535]:soft?[1001,1003,20017,65535]:[10013,40015,20017,65535];
@@ -47,20 +50,21 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
     }
   };
   const nonsep=['color','hue','saturation','luminosity'];
-  const opaqueBlend=(back,source,mode)=>(nonsep.includes(mode)?referenceNonSeparable(back,source,mode):
-    back.slice(0,3).map((v,i)=>blend(v,source[i],mode))).map(Math.round);
+  const rawBlend=(back,source,mode)=>nonsep.includes(mode)?referenceNonSeparable(back,source,mode):back.slice(0,3).map((v,i)=>blend(v,source[i],mode));
+  const opaqueBlend=(back,source,mode)=>rawBlend(back,source,mode).map(Math.round);
   const expected=mode=>{
     const aSurface=rasterMode&&edited==='A'?opaqueBlend(aBase,a,mode):a;
     const bSurface=rasterMode&&edited==='B'?opaqueBlend(bBase,b,mode):b;
-    const afterA=opaqueBlend(root,aSurface,!rasterMode&&edited==='A'?mode:aMode);
-    const afterMid=afterA.map((v,i)=>Math.round(v+(mid[i]-v)*128/255));
-    return opaqueBlend(afterMid,bSurface,!rasterMode&&edited==='B'?mode:bMode).concat(65535);
+    const afterA=opaqueBlend(root,topology==='nested'?opaqueBlend(aSurface,bSurface,bMode):aSurface,!rasterMode&&edited==='A'?mode:aMode);
+    const midBlend=rawBlend(afterA,mid,rasterMode&&edited==='Middle'?mode:'source-over');
+    const afterMid=afterA.map((v,i)=>Math.round(v+(midBlend[i]-v)*128/255));
+    return (topology==='nested'?afterMid:opaqueBlend(afterMid,bSurface,!rasterMode&&edited==='B'?mode:bMode)).concat(65535);
   };
   const pixels=words=>createPixelBuffer({width:2,height:2,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(Array.from({length:4},()=>words).flat())});
   const raster=(name,words,groupKey=null,opacity=1)=>({name,groupKey,x:0,y:0,width:2,height:2,pixelBuffer:pixels(words),blendMode:'source-over',opacity,visible:true});
   const fixture=encodePsd({width:2,height:2,bitsPerChannel:16,colorMode:3,
-    groups:[{key:'a',name:'Independent A',blendMode:!rasterMode&&edited==='A'?'source-over':aMode,opacity:1,visible:true},{key:'b',name:'Independent B',blendMode:!rasterMode&&edited==='B'?'source-over':bMode,opacity:1,visible:true}],
-    layers:[raster('B native',b,'b'),...(rasterMode?[raster('B base',bBase,'b')]:[]),raster('Middle native',mid,null,128/255),raster('A native',a,'a'),...(rasterMode?[raster('A base',aBase,'a')]:[]),raster('Root native',root)],
+    groups:[{key:'a',name:'Independent A',blendMode:!rasterMode&&edited==='A'?'source-over':aMode,opacity:1,visible:true},{key:'b',name:'Independent B',...(topology==='nested'?{parentKey:'a'}:{}),blendMode:!rasterMode&&edited==='B'?'source-over':bMode,opacity:1,visible:true}],
+    layers:[...(topology==='nested'?[raster('Middle native',mid,null,128/255)]:[]),raster('B native',b,'b'),...(rasterMode?[raster('B base',bBase,'b')]:[]),...(topology==='nested'?[]:[raster('Middle native',mid,null,128/255)]),raster('A native',a,'a'),...(rasterMode?[raster('A base',aBase,'a')]:[]),raster('Root native',root)],
     compositePixelBuffer:pixels(expected('source-over'))});
   assert(await evaluate(client,`(()=>{
     const bytes=Uint8Array.from(atob(${JSON.stringify(Buffer.from(fixture).toString('base64'))}),c=>c.charCodeAt(0));
@@ -112,7 +116,7 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
     });
     await waitFor('independent saved ZPE',async()=>Boolean(await saved()),12000);
     const project=await saved(),ga=project.groups.find(g=>g.name==='Independent A'),gb=project.groups.find(g=>g.name==='Independent B');
-    assert(ga?.blendMode===aMode&&gb?.blendMode===bMode&&!ga.parentGroupId&&!gb.parentGroupId,'independent ZPE hierarchy');
+    assert(ga?.blendMode===aMode&&gb?.blendMode===bMode&&!ga.parentGroupId&&(topology==='nested'?gb.parentGroupId===ga.id:!gb.parentGroupId),'independent ZPE hierarchy');
     const sourceWords=[['A native',a,'A'],['B native',b,'B'],['Middle native',mid,null],['Root native',root,null],...(rasterMode?[['A base',aBase,'A'],['B base',bBase,'B']]:[])];
     const layerMode=name=>rasterMode&&name===edited+' native'?rasterMode:'source-over';
     for(const [name,words,membership] of sourceWords){
@@ -140,7 +144,7 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
       const parsed=await decodePsd(bytes,{maxPixels:64,maxLayers:16});
       assert(parsed.version===version&&parsed.bitsPerChannel===16&&parsed.layers.length===sourceWords.length&&parsed.groups.length===2,format+' independent editable structure');
       const ag=parsed.groups.find(g=>g.name==='Independent A'),bg=parsed.groups.find(g=>g.name==='Independent B');
-      assert(ag?.blendMode===aMode&&bg?.blendMode===bMode&&!ag.parentKey&&!bg.parentKey,format+' two roots');
+      assert(ag?.blendMode===aMode&&bg?.blendMode===bMode&&!ag.parentKey&&(topology==='nested'?bg.parentKey===ag.key:!bg.parentKey),format+' two roots');
       for(const [name,words,membership] of sourceWords){
         const key=membership==='A'?ag.key:membership==='B'?bg.key:null;
         const layer=parsed.layers.find(l=>l.name===name);
@@ -156,7 +160,7 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
       })()`),format+' native reimport');
       await waitFor(format+' independent reimport',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent?.startsWith('PSD/PSB импортирован')")&&await preview(targetMode),16000);
       if(rasterMode){assert(await selectRaster(),format+' select reimported raster');await waitFor(format+' reimported raster mode',async()=>await groupMode()===targetMode,12000);}
-      console.log(format.toUpperCase()+' independent RGB16 groups '+aMode+'/'+bMode+(rasterMode?' raster '+edited+'/'+rasterMode:'')+': exact merged/editable words, Properties, History, ZPE, reimport PASS');
+      console.log(format.toUpperCase()+' '+topology+' RGB16 groups '+aMode+'/'+bMode+(rasterMode?' raster '+edited+'/'+rasterMode:'')+': exact merged/editable words, Properties, History, ZPE, reimport PASS');
     }
   }finally{
     await run(()=>{const state=window.__rgb16IndependentCapture;if(state){URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16IndependentCapture;}return true;});

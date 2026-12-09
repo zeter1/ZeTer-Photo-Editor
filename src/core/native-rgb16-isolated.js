@@ -99,13 +99,22 @@ export function highDepthCompositeBackground(exportDoc){
 
 export const exactSeparableFolderModes = ['multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'];
 const exactNonSeparableFolderModes=['color','hue','saturation','luminosity'];
+const exactRgb16IsolatedModes=['source-over',...exactSeparableFolderModes,...exactNonSeparableFolderModes];
+
+// Keep unsupported native root-blend requests out of the Canvas8 export path.
+export function nativeRgb16RootBlendRequested(doc){
+  const groups=doc.groups||[];
+  return groups.length===2&&groups.every(group=>exactRgb16IsolatedModes.includes(group.blendMode))&&
+    doc.layers.some(layer=>layer.highDepthSource?.model==='rgb'&&layer.highDepthSource.bitsPerChannel===16)&&
+    doc.layers.some(layer=>!layer.groupId&&exactSeparableFolderModes.includes(layer.blendMode));
+}
 // At most two groups: one root, two nested levels, or two independent roots.
 // Plan contiguous subtrees once; the layer array, not group declaration order,
 // determines bottom-to-top composition.
 export function nativeRgb16IsolatedGroup(exportDoc){
   const groups=exportDoc.groups||[];
   if(groups.length!==1&&groups.length!==2)return null;
-  const modes=['source-over',...exactSeparableFolderModes,...exactNonSeparableFolderModes];
+  const modes=exactRgb16IsolatedModes;
   const byId=new Map(groups.map(group=>[group.id,group]));
   const ids=new Set(byId.keys());
   if(ids.size!==groups.length||groups.some(group=>!group.id||!modes.includes(group.blendMode)||group.clipping||
@@ -113,14 +122,13 @@ export function nativeRgb16IsolatedGroup(exportDoc){
   const roots=groups.filter(group=>!group.parentGroupId);
   const independent=roots.length===2;
   if(!roots.length||(!independent&&groups.some(group=>group!==roots[0]&&group.parentGroupId!==roots[0].id)))return null;
-  // Both topologies allow the common modes inside groups; root rasters remain Normal for two groups.
+  // Both topologies allow the common modes on root and group rasters.
   const layerIds=new Set(ids);
   const intervals=new Map(groups.map(group=>[group.id,{first:-1,last:-1,count:0}]));
   for(let i=0;i<exportDoc.layers.length;i++){
     const layer=exportDoc.layers[i],mode=layer.blendMode||'source-over';
     if(!layer.id||layerIds.has(layer.id)||!modes.includes(mode)||
-      (layer.groupId&&!ids.has(layer.groupId))||
-      (groups.length===2&&!layer.groupId&&mode!=='source-over'))return null;
+      (layer.groupId&&!ids.has(layer.groupId)))return null;
     layerIds.add(layer.id);
     for(let group=byId.get(layer.groupId);group;group=byId.get(group.parentGroupId)){
       const range=intervals.get(group.id);
@@ -190,7 +198,7 @@ export async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,p
   const plan=nativeRgb16IsolatedGroup(doc);
   if(!plan || highDepthCompositeBackground(doc).reason)return null;
   if(!plan.independent&&!groups.some(group=>['color-dodge','color-burn',...exactNonSeparableFolderModes].includes(group.blendMode))&&
-    !doc.layers.some(layer=>layer.groupId&&(layer.blendMode||'source-over')!=='source-over'))return null;
+    !doc.layers.some(layer=>(layer.blendMode||'source-over')!=='source-over'))return null;
   const pixels=doc.width*doc.height;
   // Include all three typed surfaces, display conversion, decoded sources
   // (including decode scratch) and conservative prepared mask temporaries.
