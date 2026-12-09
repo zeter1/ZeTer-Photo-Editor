@@ -1,4 +1,4 @@
-import { verifyNativeRgb16RasterClippingUi } from './browser-rgb16-raster-clipping-smoke.mjs';
+import { verifyNativeRgb16RasterClippingUi, verifyNativeRgb16GroupBaseClippingUi } from './browser-rgb16-raster-clipping-smoke.mjs';
 import { verifyRgb16IndependentGroupsUi } from './browser-rgb16-independent-groups-smoke.mjs';
 import { verifyRgb16NestedRasterBlendUi } from './browser-rgb16-nested-raster-blend-smoke.mjs';
 import { verifyRgb16GroupModesUi } from './browser-rgb16-group-modes-smoke.mjs';
@@ -12,6 +12,7 @@ import { verifyRgb16LuminosityUi } from './browser-rgb16-luminosity-smoke.mjs';
 // Live Chromium: clipped raster Multiply/Screen -> clipped Invert in a nested
 // masked Pass Through folder over translucent blue. Every pixel has an oracle.
 export async function verifyClippedRasterStack(client, harness) {
+  if(process.env.ZPE_RGB16_GROUP_BASE_CLIPPING_ONLY==='1'){await verifyNativeRgb16GroupBaseClippingUi(client,harness);return;}
   if(process.env.ZPE_RGB16_RASTER_CLIPPING_ONLY==='1'){await verifyNativeRgb16RasterClippingUi(client,harness);return;}
   if(process.env.ZPE_RGB16_INDEPENDENT_GROUPS_ONLY==='1'){await verifyRgb16IndependentGroupsUi(client,harness);return;}
   if(process.env.ZPE_RGB16_NESTED_RASTER_BLEND_ONLY==='1'){await verifyRgb16NestedRasterBlendUi(client,harness);return;}
@@ -30,6 +31,7 @@ export async function verifyClippedRasterStack(client, harness) {
   await verifyRgb16NestedRasterBlendUi(client,harness);
   await verifyRgb16IndependentGroupsUi(client,harness);
   await verifyNativeRgb16RasterClippingUi(client,harness);
+  await verifyNativeRgb16GroupBaseClippingUi(client,harness);
   for (const alpha of [128,255,0]) {
     await verifyCase(client,harness,'screen',alpha,true,{kind:'invert'},'source-over','luminosity');
     await verifyCase(client,harness,'screen',alpha,true,{kind:'invert'},'luminosity');

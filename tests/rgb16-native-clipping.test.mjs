@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPixelBuffer, serializePixelBufferSource } from '../src/core/pixel-buffer.js';
-import { prepareNativeRgb16GroupPreview } from '../src/core/native-rgb16-isolated.js';
+import { nativeRgb16GroupWorkingBytes, prepareNativeRgb16GroupPreview } from '../src/core/native-rgb16-isolated.js';
 import { createPsdExportController } from '../src/document/psd-export-controller.js';
 import { encodePsd, encodePsb, decodePsd } from '../src/formats/psd.js';
 const M=65535;
@@ -37,7 +37,7 @@ test('hidden base suppresses all clips; orphan and group boundary fail closed',a
  const c=layer('clip',[40000,50000,60000,M],{clipping:true});
  const d=document([b,c]);
  assert.deepEqual([...(await controller().prepareDocument(d)).compositePixelBuffer.data],Array(8).fill(0));
- for(const invalid of [document([c]),document([{...b,groupId:'g'},c],[{id:'g',blendMode:'source-over',visible:true,opacity:1}])]){
+ for(const invalid of [document([c]),document([b,{...c,groupId:'g'}],[{id:'g',blendMode:'source-over',visible:true,opacity:1}])]){
   await assert.rejects(controller().prepareDocument(invalid),/native high-depth/);
   assert.equal(await prepareNativeRgb16GroupPreview(invalid),null);
  }
@@ -160,4 +160,77 @@ test('nested isolated group mask and hidden ancestor preserve the clipping matte
  d.groups[0].visible=false;
  assert.deepEqual([...(await maskedController().prepareDocument(d)).compositePixelBuffer.data],Array(8).fill(0));
  assert.deepEqual([...(await prepareNativeRgb16GroupPreview(d,{prepareMask:async()=>Uint8ClampedArray.of(255,255,255,128,255,255,255,128)})).data],Array(8).fill(0));
+});
+
+test('group-as-base native RGB16: all 16 modes, masked group and clip, root and nested, wire metadata',async()=>{
+ const b=[10001,32003,55007,40011,9001,8003,7007,0],s=[58013,4001,29017,33019,M,M,M,M],bg=[14001,27003,38007,M];
+ for(const parent of [null,'outer'])for(const mode of modes){
+  const mask={enabled:true,invert:true,density:.5};
+  const groups=[{id:'g',name:'g',parentGroupId:parent,blendMode:mode,visible:true,opacity:.75,mask}];
+  if(parent)groups.push({id:parent,name:parent,blendMode:'source-over',visible:true,opacity:1});
+  const d=document([layer('bg',bg,{groupId:parent}),layer('base',b,{groupId:'g'}),layer('clip',s,{groupId:parent,clipping:true,opacity:.6,blendMode:mode,mask})],groups);
+  const before=JSON.stringify(d),a1=s[3]/M*.6*128/255,a=b[3]/M*.75*128/255;
+  const finished=blend(b.slice(0,3),s,mode).map((v,i)=>Math.round(b[i]*(1-a1)+v*a1));
+  const expected=blend(bg.slice(0,3),finished,mode).map((v,i)=>Math.round(bg[i]*(1-a)+v*a)).concat(M,0,0,0,0);
+  const out=await maskedController().prepareDocument(d);
+  assert.deepEqual([...out.compositePixelBuffer.data],expected,mode);
+  const preview=await prepareNativeRgb16GroupPreview(d,{prepareMask:async(_,bounds)=>Uint8ClampedArray.from({length:bounds.width*bounds.height*4},(_,i)=>i%4===3?128:255)});
+  assert.deepEqual([...preview.data],expected,mode);
+  for(const encode of [encodePsd,encodePsb]){
+   const bytes=new Uint8Array(encode({width:2,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+   const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-18,18);
+   assert.deepEqual(Array.from({length:9},(_,i)=>raw.getUint16(i*2,false)),[0,expected[0],0,expected[1],0,expected[2],0,M,0],mode);
+   const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+   const g=parsed.groups.find(g=>g.name==='g'),clip=parsed.layers.find(l=>l.name==='clip');
+   assert.equal(g.blendMode,mode);assert.equal(g.mask.pixels[3],128);
+   assert.equal(g.parentKey||null,parent?parsed.groups.find(g=>g.name===parent).key:null);
+   assert.equal(clip.groupKey||null,g.parentKey||null);assert.equal(clip.clipping,true);
+   assert.deepEqual([...clip.pixelBuffer.data],s);
+   const base=parsed.layers.find(l=>l.name==='base');assert.equal(base.groupKey,g.key);assert.deepEqual([...base.pixelBuffer.data],b);
+  }
+  assert.equal(JSON.stringify(d),before);
+ }
+});
+test('group-as-base hidden, zero opacity, empty visible result, consecutive clips and new base boundary',async()=>{
+ const base=layer('base',[10001,20003,30007,32768,1234,2345,3456,0],{groupId:'g'});
+ const hidden=layer('hidden',[1,2,3,M],{clipping:true,visible:false});
+ const c1=layer('clip1',[45009,46011,47013,M],{clipping:true});
+ const c2=layer('clip2',[60001,61003,62007,M],{clipping:true,opacity:.5});
+ const next=layer('next',[11001,21003,31007,M],{x:1});
+ const nextClip=layer('nextClip',[50001,51003,52007,M],{x:1,clipping:true});
+ const g={id:'g',name:'g',blendMode:'source-over',opacity:1,visible:true};
+ const d=document([base,hidden,c1,c2,next,nextClip],[g]);
+ const verify=async expected=>{
+  assert.deepEqual([...(await controller().prepareDocument(d)).compositePixelBuffer.data],expected);
+  assert.deepEqual([...(await prepareNativeRgb16GroupPreview(d)).data],expected);
+ };
+ await verify([52505,53507,54510,32768,50001,51003,52007,M]);
+ g.visible=false;await verify([0,0,0,0,50001,51003,52007,M]);
+ g.visible=true;g.opacity=0;await verify([0,0,0,0,50001,51003,52007,M]);
+ g.opacity=1;base.visible=false;await verify([0,0,0,0,50001,51003,52007,M]);
+});
+
+test('group-base clipping preflight counts full-document scratch and rejects unsupported topology',async()=>{
+ const b=layer('base',[10001,20003,30007,32768],{groupId:'g'});
+ const c=layer('clip',[45009,46011,47013,M],{clipping:true});
+ const group={id:'g',name:'g',blendMode:'source-over',visible:true,opacity:1};
+ const d=document([b,c],[group]);
+ d.width=1200;d.height=1000;
+ assert.equal(nativeRgb16GroupWorkingBytes(d,{preview:true}),1200000*32+48);
+ assert.equal(await prepareNativeRgb16GroupPreview(d),null);
+ d.width=4000;d.height=3000;
+ assert.equal(nativeRgb16GroupWorkingBytes(d),12000000*24+48);
+ await assert.rejects(controller().prepareDocument(d),/native high-depth/);
+ for(const change of [
+  x=>{x.groups[0].clipping=true;},
+  x=>{x.groups[0].blendMode='pass-through';},
+  x=>{x.groups[0].vectorMask={enabled:true,subpaths:[{}]};},
+  x=>{x.layers.reverse();}
+ ]){
+  const x=document([structuredClone(b),structuredClone(c)],[structuredClone(group)]);
+  change(x);const before=JSON.stringify(x);
+  assert.equal(await prepareNativeRgb16GroupPreview(x),null);
+  await assert.rejects(controller().prepareDocument(x),/native high-depth/);
+  assert.equal(JSON.stringify(x),before);
+ }
 });

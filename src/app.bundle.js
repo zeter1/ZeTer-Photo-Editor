@@ -17727,26 +17727,32 @@ function nativeRgb16IsolatedGroup(exportDoc){
     if(!children.has(parent))children.set(parent,new Map());
     children.get(parent).set(intervals.get(group.id).first,group);
   }
+  const groupClippingBaseIds=new Set();
   if(clipping){
-    // A group boundary cannot be a raster base. Hidden bases remain structural
-    // bases, so their clips cannot attach to a different visible layer.
+    // A non-clipped isolated group is one structural sibling/base. Hidden
+    // bases still consume their clips; a clipped group remains unsupported.
     const check=parent=>{
       const range=parent?intervals.get(parent.id):{first:0,last:exportDoc.layers.length-1};
       const nested=children.get(parent?.id||null);
-      let base=false;
+      let base=false,baseGroup=null;
       for(let i=range.first;i<=range.last;i++){
         const group=nested?.get(i);
-        if(group){if(!check(group))return false;base=false;i=intervals.get(group.id).last;continue;}
+        if(group){
+          if(!check(group))return false;
+          base=true;baseGroup=group.id;i=intervals.get(group.id).last;continue;
+        }
         const layer=exportDoc.layers[i];
         if(layer.type!=='raster')return false;
-        if(layer.clipping===true){if(!base)return false;}
-        else base=true;
+        if(layer.clipping===true){
+          if(!base)return false;
+          if(baseGroup)groupClippingBaseIds.add(baseGroup);
+        }else{base=true;baseGroup=null;}
       }
       return true;
     };
     if(!check(null))return null;
   }
-  return {ids,byId,intervals,children,independent,activeGroupIds};
+  return {ids,byId,intervals,children,independent,activeGroupIds,groupClippingBaseIds};
 }
 function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,plan,exportGroups){
   const background=highDepthCompositeBackground(exportDoc);
@@ -17757,40 +17763,51 @@ function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,plan,expor
     const entries=[];
     const children=plan.children.get(parent?.id||null);
     const interval=parent?plan.intervals.get(parent.id):{first:0,last:planned.length-1};
+    const parentId=parent?.id||null;
+    const makeEntry=index=>{
+      const item=planned[index],exported=prepared[index],layer=item.layer;
+      if(!item.nativePixelBuffer)throw new Error('Native RGB16 isolated group source unavailable');
+      return {buffer:item.nativePixelBuffer,x:item.bounds.x,y:item.bounds.y,
+        opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
+        maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null};
+    };
+    const consumeClips=baseEnd=>{
+      const clips=[];
+      let end=baseEnd;
+      while(end<interval.last&&!children?.has(end+1)&&planned[end+1].layer.clipping===true&&
+        (planned[end+1].layer.groupId||null)===parentId){
+        const clip=planned[++end].layer;
+        if(clip.visible!==false&&Number(clip.opacity??1)>0)clips.push(end);
+      }
+      return {end,clips};
+    };
+    const appendStack=(entry,clips)=>{
+      if(clips.length)entry.buffer=compositeNativeRgb16ClippingStack(entry,clips.map(makeEntry));
+      entries.push(entry);
+    };
     for(let i=interval.first;i<=interval.last;i++){
       const nested=children?.get(i);
       if(nested){
         const groupMetadata=metadata.get(nested.id);
         if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
+        const {end,clips}=consumeClips(plan.intervals.get(nested.id).last);
+        i=end;
+        // The isolated native result is a document-sized straight-alpha
+        // base. The parent applies its mask, opacity and blend only once.
         if(groupMetadata.visible!==false&&groupMetadata.opacity>0){
           const isolated=build(nested);
-          if(isolated)entries.push({buffer:isolated,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
-            maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null});
+          if(isolated)appendStack({buffer:isolated,x:0,y:0,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
+            maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null},clips);
         }
-        i=plan.intervals.get(nested.id).last;
         continue;
       }
-      const makeEntry=index=>{
-        const item=planned[index],exported=prepared[index],layer=item.layer;
-        if(!item.nativePixelBuffer)throw new Error('Native RGB16 isolated group source unavailable');
-        return {buffer:item.nativePixelBuffer,x:item.bounds.x,y:item.bounds.y,
-          opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
-          maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null};
-      };
-      const layer=planned[i].layer, layerGroupId=layer.groupId||null;
-      if(layerGroupId!==(parent?.id||null))continue;
+      const layer=planned[i].layer,layerGroupId=layer.groupId||null;
+      if(layerGroupId!==parentId)continue;
       if(layer.clipping===true)throw new Error('Unexpected orphan native RGB16 clipping layer');
-      const baseIndex=i,clips=[];
-      while(i<interval.last&&!children?.has(i+1)&&planned[i+1].layer.clipping===true&&
-        (planned[i+1].layer.groupId||null)===layerGroupId){
-        i++;
-        const clip=planned[i].layer;
-        if(clip.visible!==false&&Number(clip.opacity??1)>0)clips.push(i);
-      }
+      const baseIndex=i,{end,clips}=consumeClips(i);
+      i=end;
       if(layer.visible===false||Number(layer.opacity??1)<=0)continue;
-      const entry=makeEntry(baseIndex);
-      if(clips.length)entry.buffer=compositeNativeRgb16ClippingStack(entry,clips.map(makeEntry));
-      entries.push(entry);
+      appendStack(makeEntry(baseIndex),clips);
     }
     if(parent&&!entries.length)return null;
     return compositePixelBufferLayers(exportDoc.width,exportDoc.height,entries,parent?options:{...options,background:background.background});
@@ -17809,6 +17826,13 @@ function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
   const hasMask=item=>item.mask&&(!preview||item.mask.enabled!==false);
   let bytes=pixels*(8*(groups.length+1)+(preview?8:0)+16*groups.filter(hasMask).length);
   const clipping=nativeRgb16ClippingRequested(doc);
+  if(clipping&&groups.length){
+    const plan=nativeRgb16IsolatedGroup(doc);
+    if(!plan)return Infinity;
+    // One additional full-document Uint16 RGBA scratch per group used as
+    // a clipping base. The original isolated surfaces remain counted above.
+    bytes+=8*pixels*plan.groupClippingBaseIds.size;
+  }
   for(const layer of doc.layers){
     const source=layer.highDepthSource;
     if(source?.model!=='rgb'||source.bitsPerChannel!==16||String(source.colorSpace).toLowerCase()!=='srgb'||
