@@ -696,7 +696,7 @@ test('native advanced RGB16 display path keeps unsupported preview states on the
   };
   const maskPort=()=>{throw Error('unexpected mask preparation');};
   const variants=[
-    d=>d.groups[1].parentGroupId=null,
+    d=>{d.groups[1].parentGroupId=null;d.groups[1].blendMode='color';},
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over'}),
     d=>d.layers[2].blendMode='unsupported',
     d=>d.groups[1].blendMode='pass-through',
@@ -916,7 +916,7 @@ test('two independent RGB16 isolated groups composite in layer order, preserve P
   }
 });
 test('independent RGB16 topology rejects malformed or out-of-scope plans before masks or Canvas',async()=>{
-  for(const mode of ['multiply','darken','lighten','difference','exclusion','soft-light'])for(const change of [
+  for(const mode of ['multiply','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'])for(const change of [
     d=>d.groups[1].id='a',
     d=>d.layers[2].id='a',
     d=>d.layers[2].id='root',
@@ -929,8 +929,8 @@ test('independent RGB16 topology rejects malformed or out-of-scope plans before 
     d=>d.layers[3].blendMode='difference',
     d=>d.layers[2].blendMode='exclusion',
     d=>d.layers[3].blendMode='soft-light',
-    d=>d.groups[1].blendMode='color-dodge',
-    d=>d.groups[1].blendMode='color-burn',
+    d=>d.layers[3].blendMode='color-dodge',
+    d=>d.layers[2].blendMode='color-burn',
     d=>d.groups[0].blendMode='color',
     d=>d.layers[2].blendMode='multiply',
     d=>d.layers[2].blendMode='overlay',
@@ -1045,7 +1045,7 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
     assert.equal(pos,extraEnd);
     records.push({name,rect,channels,key,opacity,visible,divider,sectionKey});
   }
-  const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite',difference:'diff',exclusion:'smud','soft-light':'sLit'};
+  const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite',difference:'diff',exclusion:'smud','soft-light':'sLit','color-dodge':'div ','color-burn':'idiv'};
   const names=[];
   for(const layer of [...doc.layers].reverse()){
     const group=doc.groups.find(g=>g.id===layer.groupId);
@@ -1103,6 +1103,8 @@ async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
       case 'lighten':return b>s?b:s;
       case 'difference':return Math.abs(b-s);
       case 'exclusion':return b+s-2*b*s/M;
+      case 'color-dodge':return b===0?0:s===M?M:Math.min(M,b*M/(M-s));
+      case 'color-burn':return b===M?M:s===0?0:Math.max(0,M-(M-b)*M/s);
       case 'soft-light':{
         if(2*s<=M)return b*b/M+2*s*b*(M-b)/(M*M);
         const d=4*b<=M?16*b**3/(M*M)-12*b*b/M+4*b:Math.sqrt(b*M);
@@ -1131,6 +1133,12 @@ async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
     {root:[16383,16384,16385,M],a:[32767,32768,32769,M],mid:[0,0,0,0],b:[M,M,M,M],opaque:true,hidden:true},
     {root:[0,1,M,M],a:[M,M-1,0,M],mid:[0,0,0,0],b:[M-1,0,32768,M],opaque:true},
     {root:[16383,16384,16385,M],a:[32767,32768,32769,M],mid:[0,0,0,0],b:[32767,32768,32769,M],opaque:true}
+  );
+  if(modes.includes('color-dodge'))fixtures.push(
+    {root:[0,M,0,M],a:[M,0,0,M],mid:[0,0,0,0],b:[M,0,M,M],opaque:true},
+    {root:[0,M,M,M],a:[M,0,M,M],mid:[0,0,0,0],b:[0,M,0,M],opaque:true,reverse:true},
+    {root:[1,M-1,32767,M],a:[M-1,1,M,M],mid:[0,0,0,0],b:[1,M-1,0,M],opaque:true},
+    {root:[0,M,1,32768],a:[M,0,M-1,41003],mid:[0,0,0,0],b:[M-1,1,0,51007]}
   );
   const exporter=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
     createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
@@ -1194,3 +1202,6 @@ test('independent RGB16 Difference/Exclusion group boundaries: ordered pairs, wo
 
 test('independent RGB16 Soft Light group boundaries: ordered pairs, both piecewise pivots, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
   [...independentContrastModes,'darken','lighten','difference','exclusion','soft-light'],(a,b)=>a==='soft-light'||b==='soft-light',19));
+
+test('independent RGB16 Dodge/Burn group boundaries: ordered pairs, singularities, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
+  [...independentContrastModes,'darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'],(a,b)=>[a,b].some(m=>m==='color-dodge'||m==='color-burn'),44));
