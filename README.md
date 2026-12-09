@@ -8,7 +8,7 @@
 
 ZeTer Photo Editor — браузерный графический редактор со слоями, историей действий и Canvas 2D-рендером. Он работает как онлайн, так и локально через обычный `index.html`. Редактор вдохновлён рабочим процессом Photopea / Photoshop, но остаётся самостоятельным приложением. Пользовательские изображения обрабатываются в браузере и для обычной работы не требуют загрузки на внешний сервер.
 
-**Current candidate 1.47.24 (Stage 17a):** Native editable Posterize and Threshold for ZPE-created adjustment layers in PSD/PSB; cumulative clipped Levels → Invert verified on transparent and opaque blue backdrops with Multiply/Screen, partial group/raster masks, History and .zpe round-trip. Synthetic browser oracle, not Adobe pixel parity. [Journal](task/002-psd-folder-group-mask.md).
+**Historical increment 1.47.24 (Stage 17a):** Native editable Posterize and Threshold for ZPE-created adjustment layers in PSD/PSB; cumulative clipped Levels → Invert verified on transparent and opaque blue backdrops with Multiply/Screen, partial group/raster masks, History and .zpe round-trip. Synthetic browser oracle, not Adobe pixel parity. [Journal](task/002-psd-folder-group-mask.md).
 
 **Previous 1.47.23 (Stage 17a):** ZPE-created clipped Invert now exports as real editable native Photoshop `nvrt`, avoiding destructive `ZPE Composite Preview` fallback. Actual Chromium `file://` UI export/download/import PSD and PSB in both Multiply and Screen nested masked groups preserves exact RGBA, partially masked raster overlay, editable layers, Group Properties/Undo-Redo and `.zpe` reopen. Independent Adobe-authored parity and knockout are still open. [Journal](task/002-psd-folder-group-mask.md).
 
@@ -42,7 +42,7 @@ ZeTer Photo Editor — браузерный графический редакт�
 
 **Текущая версия:** 1.60.0
 
-> Кандидат локальной ветки, не опубликован в `main`.
+> Версия принята в `main` в ограниченном контракте [#454](https://github.com/zeter1/ZeTer-Photo-Editor/pull/454#issuecomment-7556296872): isolated RGB16 group as clipping base. Это не полная Adobe-совместимость; группа как обтравочный элемент ещё не поддержана в данном контракте. Онлайн-развёртывание этой версии не проверялось.
 
 ### Ключевые возможности
 
