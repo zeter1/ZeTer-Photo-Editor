@@ -1,7 +1,7 @@
 ## 1.60.0 — текущая версия: RGB16 isolated group clipping base (2026-12-09)
 
 - Isolated group as base for contiguous same-parent raster clips, native preview/export, group matte and metadata preserved. Existing 32/256 MiB estimated budgets unchanged.
-- 85/85 focused RGB16; RED/GREEN and mutation verified; exact CI and browser gates pending.
+- Приёмка #454 завершена в ограниченном scope: 1966/1966 Node, 13/13 CI jobs, 8/8 Chromium PSD/PSB, 39/39 свежих архивов; [доказательства exact-main](https://github.com/zeter1/ZeTer-Photo-Editor/pull/454#issuecomment-7556296872). Локально 85/85 профильных тестов и RED/GREEN/mutation; полный тяжёлый Windows check не запускался. Clipped group entry остаётся отдельным дефектом; внешняя Adobe-совместимость и измеренный peak RSS не подтверждены.
 - Prior v1.59.0 accepted bounded: 2026-12-09 — **#453 ACCEPTED (bounded)**, CAP-PSD-NATIVE-RGB16-CLIPPING, v1.59.0 / 9a04543a6905c91a. Exact main 6cb25faa118709f347a9f8b119db419ae0cc8d70, tree b56d642690ff6926f367445242298514b1676a99. [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/453#issuecomment-7554757124), [Core](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48324082266), [Independent](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48324081964). Exact push attempt 1: 13/13 jobs and checkout SHA, 1963/1963 Node, 4/4 new Chromium format checks, 39/39 fresh ZIP size/SHA256/CRC (27,892,730 B), 253 JSON, 14 summaries/42 receipts, duplicate ledger, source pins, independent Lr16/Lr32 and merged sample hashes PASS. Raster clipping only; no Adobe parity, measured peak RSS or Windows full check. CAP-16 and PSD remain IN PROGRESS.
 
 ## 1.59.0 — предыдущая версия: native RGB16 raster clipping (2026-12-09)
