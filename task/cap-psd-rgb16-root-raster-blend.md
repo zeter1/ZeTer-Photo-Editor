@@ -11,3 +11,5 @@ Four additional Chromium journeys authored for root raster Properties (two indep
 Rollback: ordinary revert of this isolated change, no schema migration.
 
 Build: f228e2caf3739d45, canonical npm run build twice; bundle, index.html and version.json byte-identical across repeats. Bundle and browser-script syntax PASS; version consistency 1/1 PASS. Full check and browser remain pending.
+
+2026-12-09 integrated Core run 48295474586, original head 52c93ebb79eecd263ffc1ba939fca3737a59b057: verify failed only in three legacy non-separable tests (Hue/Luminosity/Saturation) still requiring rejection of two nested groups with root Multiply. This now belongs to the explicitly expanded scope and is covered by the 960-case oracle. Replaced only those root Multiply negative cases with invalid raster pass-through; all other guards and assertions retained. Three affected test files 18/18 PASS locally. Runtime/build unchanged. Fresh exact integrated run required, no merge on failed original run.
