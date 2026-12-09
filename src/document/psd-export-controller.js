@@ -1,7 +1,7 @@
 import {
   canvasRgbaPixels, prepareNativeRasterMaskPixels, layerNeedsSemanticRasterWarning,
   nativeHighDepthPsdSource, highDepthCompositeBackground, exactSeparableFolderModes,
-  nativeRgb16IsolatedGroup, buildNativeRgb16IsolatedComposite, nativeRgb16RootBlendRequested,
+  nativeRgb16IsolatedGroup, buildNativeRgb16IsolatedComposite, nativeRgb16IsolatedExactRequested, nativeRgb16GroupWorkingBytes,
 } from '../core/native-rgb16-isolated.js';
 import {
   frameBounds, clamp,
@@ -210,10 +210,10 @@ export function createPsdExportController({
       ['color','hue','saturation','luminosity'].includes(entry.blendMode));
     const nativeExactBuffers=new Map();
     const separableFolderRequested=(exportDoc.groups||[]).some(group=>exactSeparableFolderModes.includes(group.blendMode));
-    const requiresExactNative=hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested || nativeRgb16RootBlendRequested(exportDoc));
+    const requiresExactNative=hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested || nativeRgb16IsolatedExactRequested(exportDoc));
     const isolatedRgb16Group=nativeRgb16IsolatedGroup(exportDoc);
     const nativeExactRgb16 = (requiresExactNative || (hasNativePrecision && isolatedRgb16Group)) && (!(exportDoc.groups||[]).length || isolatedRgb16Group) &&
-      exportDoc.colorProfile?.kind!=='icc' && exportDoc.layers.every(layer=>{
+      exportDoc.colorProfile?.kind!=='icc' && ((exportDoc.groups||[]).length<=2 || nativeRgb16GroupWorkingBytes(exportDoc)<=MAX_HIGH_DEPTH_COMPOSITE_BYTES) && exportDoc.layers.every(layer=>{
         if((layer.groupId && !isolatedRgb16Group?.ids.has(layer.groupId)) || layer.clipping || (layer.vectorMask?.enabled!==false && layer.vectorMask?.subpaths?.length)) return false;
         const source=nativeHighDepthPsdSource(layer);
         if(!(source?.model==='rgb' && source.bitsPerChannel===16 && String(source.colorSpace).toLowerCase()==='srgb'))return false;
