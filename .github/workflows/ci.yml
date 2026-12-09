@@ -37,11 +37,21 @@ jobs:
           "$RUNNER_TEMP/zpe-photo-python/bin/python" -m pip install --disable-pip-version-check Pillow==12.0.0 psd-tools==1.19.0
           echo "$RUNNER_TEMP/zpe-photo-python/bin" >> "$GITHUB_PATH"
 
-      - name: Build and test
-        run: npm run check
+      - name: Build, test and measure Node source coverage
+        run: |
+          npm --ignore-scripts exec --yes --package=c8@12.0.0 -- c8 --all --include "src/**/*.js" --exclude 'src/app.bundle.js' \
+            --reporter json-summary --reporter text-summary --report-dir "$RUNNER_TEMP/zeter-coverage" --temp-directory "$RUNNER_TEMP/zeter-v8" npm run check
+          node -e 'const {total} = require(process.argv[1]); if (!(total.lines.covered > 0)) throw new Error("Missing source coverage");' "$RUNNER_TEMP/zeter-coverage/coverage-summary.json"
         env:
           ZPE_REQUIRE_PHOTO_DECODER_TESTS: '1'
           ZPE_REQUIRE_EXTERNAL_PSD_TESTS: '1'
+
+      - name: Upload source coverage
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: zeter-coverage
+          path: ${{ runner.temp }}/zeter-coverage/coverage-summary.json
+          if-no-files-found: error
 
       - name: Verify generated browser artifacts are current
         run: git diff --exit-code -- src/app.bundle.js index.html version.json
