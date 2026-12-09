@@ -1,17 +1,25 @@
 # NEXT — ZeTer Photo Editor
 
-CURRENT TASK/ID: CAP-PSD-NATIVE-RGB16-ISOLATED-TOPOLOGY
+CURRENT TASK/ID: CAP-PSD-NATIVE-RGB16-CLIPPING
 PRIORITY: P1, HIGH
 STATUS: IN PROGRESS / LOCAL CANDIDATE (not ACCEPTED)
-BASE MAIN SHA: aa673105d11ae4782e90e8bc0ce5bf960d542643
-BASE TREE: 1d643bffb0222ee42941451511f2a84c8b9fc48a
-ACTIVE IMPLEMENTATION BRANCH: feat/psd-rgb16-isolated-topology-20261209
-LAST VERIFIED MAIN: #451 ACCEPTED (bounded), v1.57.0 build f228e2caf3739d45
-CANDIDATE: v1.58.0 build 3a5514535f5381c0
-JOURNAL: [CAP-PSD-NATIVE-RGB16-ISOLATED-TOPOLOGY](cap-psd-rgb16-isolated-topology.md)
-NEXT ACTION: publish exact tested candidate, verify actual latest PR head and base, Core/Independent and all artifacts, real Chromium journeys; guarded merge only if required gates pass; separate exact-main acceptance. Then investigate native clipping/mask/adjustment interactions (no advance before acceptance of topology).
+BASE MAIN SHA: b5ad22c844177ccc59ea3794a3df628431781bb4
+BASE TREE: f0bab04f39edc75b5914d8d1627839d5113ff3b1
+ACTIVE IMPLEMENTATION BRANCH: local/rgb16-clipping-20261209
+ACTIVE PR: none at local checkpoint
+HEAD SHA: see local branch; exact remote head after publication
+LAST VERIFIED MAIN: #452 ACCEPTED (bounded), v1.58.0 build 3a5514535f5381c0
+CANDIDATE: v1.59.0 build 9a04543a6905c91a
+JOURNAL: [CAP-PSD-NATIVE-RGB16-CLIPPING](cap-psd-rgb16-clipping.md)
+REMAINING ACCEPTANCE: actual Chromium file:// journeys, PR/integration Core + Independent, artifact verification, review and governance, guarded merge and separate exact-main acceptance.
+NEXT IMPLEMENTATION ACTION: publish verified local candidate against exact main; check exact PR head/base, run mandatory gates, fix failures before merge.
 BLOCKERS: Windows heavy resource gate failed, full check and Chromium NOT RUN. Adobe corpus/external compatibility and camera LibRaw oracle remain blocked; #120 DENIED, no bypass.
 ROADMAP: 33 parent MUST, 0 fully ACCEPTED, 27 IN PROGRESS, 3 BLOCKED, 3 TODO. Child baseline not complete; no unsupported readiness percentage.
+
+2026-12-09 — **#452 ACCEPTED (bounded)**, CAP-PSD-NATIVE-RGB16-ISOLATED-TOPOLOGY, v1.58.0 build 3a5514535f5381c0. Exact main b5ad22c844177ccc59ea3794a3df628431781bb4, tree f0bab04f39edc75b5914d8d1627839d5113ff3b1, equals local 8fc3d46466c27a6dc1818b1c328b57dcc65d8460, PR head 556bd5b00f4b44e0460e1f0724e51a2ed0c891fd and integration b733bf0311599e359dc049eb33c2380716cb7ad3. [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/452#issuecomment-7552715691), [Core](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48309951422), [Independent](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48309951165), push attempt 1, checkout SHA verified in all 13/13 jobs, 1957/1957 Node, 4 new Chromium format checks PASS. Fresh exact-main 39/39 ZIPs, 27,892,821 B, SHA-256/size/CRC, 253 JSON entries, 14 summaries/42 receipts, duplicate ledger, file and decoded source pins, independent Lr16/Lr32 and merged raw samples verified. Bounded isolated 32 groups/8 depth/all 16 modes; no clipping/adjustment/vector-mask/ICC/CMYK/HDR/pass-through extension. No measured peak RSS/Adobe parity/Windows full check. CAP-16 and PSD remain IN PROGRESS.
+
+2026-12-09 — **LOCAL CANDIDATE 1.59.0 / 9a04543a6905c91a**, CAP-PSD-NATIVE-RGB16-CLIPPING, P1 HIGH, CAP-16/M3; BUG-PSD-NATIVE-RGB16-CLIPPING-MATTE. Same-parent contiguous native raster clipping, flat and bounded isolated topology; base matte stays unchanged, all 16 modes reused, ordered clips, masks/opacity, hidden bases/ancestors and integer offsets. No group-as-base, native adjustment, mixed precision, vector, ICC/CMYK/HDR, pass-through or transforms. RED 0/2 -> GREEN 2/2; 6 new tests, 16-mode independent numerical oracle, 32 independent Lr16/merged PSD/PSB cases, mutation rejected (3 failures), restored. Focused 127/127; two new Chromium journeys (4 formats) authored, NOT RUN; Windows heavy gate failed (1046288 KiB free, CPU 43%). Exact PR/integrated/main checks pending. [Journal](cap-psd-rgb16-clipping.md).
+
 
 2026-12-09 — **#451 ACCEPTED (bounded)**, CAP-PSD-NATIVE-ROOT-RGB16-RASTER-BLEND, v1.57.0 build f228e2caf3739d45. Exact main aa673105d11ae4782e90e8bc0ce5bf960d542643, tree 1d643bffb0222ee42941451511f2a84c8b9fc48a equals verified integration d68cb9b142efb6f97747f31afaaae6d83afca0ec. [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/451#issuecomment-7551440720); [Core](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48300692812), [Independent](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48300692862), 13/13 jobs, 1952/1952 Node, eight new browser format checks, 39 ZIPs/27,894,294 bytes/253 JSON verified with API size/SHA256/CRC, 14 summaries/42 receipts and independent file pins. All 16 root raster modes in existing two isolated group topologies only. No Adobe parity, measured peak RSS, or Windows full check.
 
@@ -21,7 +29,7 @@ ROADMAP: 33 parent MUST, 0 fully ACCEPTED, 27 IN PROGRESS, 3 BLOCKED, 3 TODO. Ch
 
 # NEXT — ZeTer Photo Editor
 
-CURRENT TASK/ID: CAP-PSD-NATIVE-ROOT-RGB16-RASTER-BLEND
+HISTORICAL TASK/ID: CAP-PSD-NATIVE-ROOT-RGB16-RASTER-BLEND
 PRIORITY: P1, HIGH
 STATUS: DRAFT CANDIDATE #451, old-base CI verified; new-base CI/acceptance pending
 BASE MAIN SHA: 52b395528d4689e61a4aaf4182ecb4d32b3137cc
