@@ -461,7 +461,7 @@ test('nested RGB16 unsupported topology stays explicit even with a supported non
       layer('inner top',[60000,10000,20000,65535],'inner')];
     return doc;
   };
-  for(const change of [d=>{d.groups[1].parentGroupId=null;d.layers[0].blendMode='multiply';},d=>d.groups[1].blendMode='pass-through',
+  for(const change of [d=>{d.groups[1].parentGroupId=null;d.layers[0].blendMode='unsupported';},d=>d.groups[1].blendMode='pass-through',
     d=>d.layers.push(layer('outer top',[1,2,3,65535],'g'),layer('inner split',[4,5,6,65535],'inner')),
     d=>d.layers.splice(2,0,layer('root split',[1,2,3,65535])),
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over',visible:true,opacity:1}),
@@ -527,7 +527,7 @@ test('two-level RGB16 Multiply/Screen use each finished isolated surface against
 });
 
 test('two-level RGB16 rejects modes and geometry outside its bounded contract',async()=>{
-  for(const change of [d=>d.layers[2].blendMode='unsupported',d=>d.layers[0].blendMode='multiply',d=>d.groups[1].blendMode='pass-through',
+  for(const change of [d=>d.layers[2].blendMode='unsupported',d=>d.layers[0].blendMode='pass-through',d=>d.groups[1].blendMode='pass-through',
    d=>d.layers[2].clipping=true,d=>d.layers[2].scaleX=2,
     d=>d.groups[1].parentGroupId='missing',d=>d.colorProfile={kind:'icc'}]){
     const doc=make();doc.groups[0].blendMode='multiply';
@@ -696,11 +696,11 @@ test('native advanced RGB16 display path keeps unsupported preview states on the
   };
   const maskPort=()=>{throw Error('unexpected mask preparation');};
   const variants=[
-    d=>{d.groups[1].parentGroupId=null;d.groups[1].blendMode='color';d.layers[2].blendMode='hue';d.layers[0].blendMode='multiply';},
+    d=>{d.groups[1].parentGroupId=null;d.groups[1].blendMode='color';d.layers[2].blendMode='hue';d.layers[0].blendMode='unsupported';},
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over'}),
     d=>d.layers[2].blendMode='unsupported',
     d=>d.groups[1].blendMode='pass-through',
-    d=>d.layers[0].blendMode='multiply',
+    d=>d.layers[0].blendMode='pass-through',
     d=>d.layers[2].clipping=true,
     d=>d.layers[2].scaleX=2,
     d=>d.layers[2].x=.5,
@@ -926,20 +926,10 @@ test('independent RGB16 topology rejects malformed or out-of-scope plans before 
     d=>d.layers.push(layer('split',[1,2,3,65535],'a')),
     d=>d.groups.push({id:'c',blendMode:'source-over'}),
     d=>d.groups[1].blendMode='pass-through',
-    d=>d.layers[0].blendMode='difference',
-    d=>d.layers[2].blendMode='exclusion',
-    d=>d.layers[0].blendMode='soft-light',
-    d=>d.layers[0].blendMode='color-dodge',
-    d=>d.layers[2].blendMode='color-burn',
-    d=>d.layers[0].blendMode='color',
-    d=>d.layers[2].blendMode='multiply',
-    d=>d.layers[2].blendMode='overlay',
-    d=>d.layers[0].blendMode='hard-light',
-    d=>d.layers[0].blendMode='luminosity',
+    d=>d.layers[0].blendMode='unsupported',
+    d=>d.layers[2].blendMode='pass-through',
     d=>d.layers[3].clipping=true,
-    d=>d.layers[0].blendMode='darken',
     d=>d.layers[3].blendMode='unsupported',
-    d=>d.layers[2].blendMode='lighten',
     d=>d.layers[3].type='adjustment',
     d=>d.layers[3].rotation=15,
     d=>d.layers[3].highDepthSource.colorSpace='linear-rgb-unmanaged',
@@ -1048,11 +1038,20 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
   }
   const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite',difference:'diff',exclusion:'smud','soft-light':'sLit','color-dodge':'div ','color-burn':'idiv',color:'colr',hue:'hue ',saturation:'sat ',luminosity:'lum '};
   const names=[], ordered=[...doc.layers].reverse();
+  const path=layer=>{
+    const groups=[];
+    for(let id=layer?.groupId;id;){
+      const group=doc.groups.find(g=>g.id===id);assert.ok(group,label);
+      assert.ok(!groups.includes(group),label);groups.unshift(group);id=group.parentGroupId;
+    }
+    return groups;
+  };
+  const shared=(a,b)=>{let n=0;while(n<a.length&&n<b.length&&a[n]===b[n])n++;return n;};
   for(let i=0;i<ordered.length;i++){
-    const layer=ordered[i],group=doc.groups.find(g=>g.id===layer.groupId);
-    if(group&&ordered[i-1]?.groupId!==group.id)names.push(['</Layer group>',3]);
+    const layer=ordered[i],current=path(layer);
+    for(let j=shared(path(ordered[i-1]),current);j<current.length;j++)names.push(['</Layer group>',3]);
     names.push([layer.name,0]);
-    if(group&&ordered[i+1]?.groupId!==group.id)names.push([group.name,1]);
+    for(let j=current.length-1;j>=shared(current,path(ordered[i+1]));j--)names.push([current[j].name,1]);
   }
   assert.deepEqual(records.map(r=>[r.name,r.divider]),names,label);
   for(const record of records){
@@ -1289,4 +1288,96 @@ test('independent RGB16 raster modes inside either or both roots preserve exact 
     cases++;
   }
   assert.equal(cases,modes.length*3*3*fixtures.length);
+});
+
+test('root RGB16 raster modes in nested and independent isolated groups preserve native words and preview',async()=>{
+  const M=65535,empty=[0,0,0,0],over=independentWordOver;
+  const modes=['multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonSeparableModes,'source-over'];
+  const rendering={createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}};
+  const exporter=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering});
+  const fixtures=[
+    {base:[20001,30003,40005,M],r:[32769,32768,32767,M],a:[16383,16384,16385,M],b:[M,32768,0,M]},
+    {base:[10001,42003,32767,32768],r:[60013,10017,32767,50021],a:[20007,50009,32768,40015],b:[10003,20007,60011,41003],masked:true},
+    {base:[0,0,0,0],r:[M,0,M-1,51007],a:[32768,32767,1,M],b:[M,0,M,0],hidden:true},
+    {base:[0,M,32767,M],r:[M,0,32768,M],a:[0,M,1,M],b:[M,1,0,M],zero:true},
+    {base:[M,0,32768,10001],r:[0,M,0,M],a:[32768,32768,32768,M],b:[M,0,M,M],masked:true,reverse:true},
+  ];
+  let cases=0;
+  for(const topology of ['independent','nested'])for(const mode of modes)for(const position of ['before','middle','above'])for(const [am,bm] of [['source-over','source-over'],['color-dodge','hue']])for(const f of fixtures){
+    const doc=independentGroups();
+    const ga=doc.groups[0],gb=doc.groups[1];
+    if(topology==='nested')gb.parentGroupId=ga.id;
+    Object.assign(ga,{blendMode:am,opacity:f.masked?.75:1,visible:!f.zero,...(f.masked?{mask:{enabled:true,invert:true,density:.5}}:{})});
+    Object.assign(gb,{blendMode:bm,opacity:f.masked?.5:1});
+    const midWords=[10021,40023,20025,51007],topWords=[50027,10029,30031,41003];
+    const base=layer('base',f.base),before=layer('before',f.r),middle=layer('middle',midWords),above=layer('above',topWords);
+    middle.opacity=.5;above.opacity=.5;
+    const a=layer('a raster',f.a,'a'),b=layer('b raster',f.b,'b');
+    const target={before,middle,above}[position];target.blendMode=mode;
+    if(f.masked)Object.assign(target,{opacity:.75,mask:{enabled:true,invert:true,density:.25}});
+    if(f.hidden)target.visible=false;
+    if(f.zero)target.opacity=0;
+    doc.layers=topology==='nested'?[base,before,a,b,middle,above]:[base,before,...(f.reverse?[b,middle,a]:[a,middle,b]),above];
+    doc.groups.reverse();
+    const step=(back,l)=>over(back,l===base?f.base:l===a?f.a:l===b?f.b:l===middle?midWords:l===above?topWords:f.r,l.blendMode,l.visible===false?0:l.opacity*(l.mask?191/255:1));
+    const aSurface=over(empty,f.a,'source-over',1),bSurface=over(empty,f.b,'source-over',1);
+    const ka=f.zero?0:f.masked?.75*128/255:1,kb=f.masked?.5:1;
+    let expected=step(step(empty,base),before);
+    if(topology==='nested'){
+      expected=over(expected,over(aSurface,bSurface,bm,kb),am,ka);
+      expected=step(expected,middle);
+    }else if(f.reverse){
+      expected=over(step(over(expected,bSurface,bm,kb),middle),aSurface,am,ka);
+    }else{
+      expected=over(step(over(expected,aSurface,am,ka),middle),bSurface,bm,kb);
+    }
+    expected=step(expected,above);
+    const label=topology+'/'+mode+'/'+position+'/'+am+'/'+bm+' '+JSON.stringify(f),original=JSON.stringify(doc);
+    const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:(item,bounds)=>prepareNativeRasterMaskPixels(item,bounds,rendering)});
+    if(topology==='nested'&&mode==='source-over'&&am==='source-over')assert.equal(preview,null,label);
+    else {assert.ok(preview,'typed preview '+label);assert.deepEqual([...preview.data],expected,'preview '+label);}
+    const out=await exporter.prepareDocument(doc);
+    assert.equal(out.composite,null,label);
+    assert.deepEqual([...out.compositePixelBuffer.data],expected,label);
+    const words={base:f.base,before:f.r,middle:midWords,above:topWords,'a raster':f.a,'b raster':f.b};
+    const maskWords={A:128,[position]:191};
+    for(const encode of [encodePsd,encodePsb]){
+      const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+      const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/M;
+      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>alpha>0&&alpha<1?Math.round(v*alpha+M*(1-alpha)):v),expected[3]],label);
+      assertIndependentRgb16Wire(bytes,doc,words,maskWords,label);
+      const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+      assert.equal(parsed.groups.length,2,label);
+      for(const src of doc.groups){
+        const dst=parsed.groups.find(g=>g.name===src.name);
+        assert.equal(dst.parentKey||null,src.parentGroupId?parsed.groups.find(g=>g.name===src.parentGroupId.toUpperCase()).key:null,label);
+      }
+      for(const src of doc.layers){
+        const dst=parsed.layers.find(l=>l.name===src.name);
+        assert.equal(dst.blendMode,src.blendMode,label);
+        assert.equal(dst.groupKey||null,src.groupId?parsed.groups.find(g=>g.name===src.groupId.toUpperCase()).key:null,label);
+        assert.deepEqual([...dst.pixelBuffer.data],words[src.name],label);
+      }
+    }
+    assert.equal(JSON.stringify(doc),original,label);cases++;
+  }
+  assert.equal(cases,2*modes.length*3*2*fixtures.length);
+});
+
+test('root separable RGB16 request with two Normal isolated groups fails closed outside native contract',async()=>{
+  for(const change of [
+    d=>d.layers[3].clipping=true,
+    d=>d.layers[3].rotation=15,
+    d=>d.layers[3].highDepthSource.colorSpace='linear-rgb-unmanaged',
+    d=>d.colorProfile={kind:'icc'},
+    d=>d.groups[1].vectorMask={enabled:true,subpaths:[{}]},
+    d=>d.layers.push(layer('split',[1,2,3,65535],'a')),
+    d=>{d.width=100000;d.height=100000;},
+  ]){
+    const doc=independentGroups();doc.groups.forEach(g=>g.blendMode='source-over');doc.layers[2].blendMode='multiply';change(doc);
+    const before=JSON.stringify(doc);
+    assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask(){throw Error('unexpected mask');}}),null);
+    await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
+    assert.equal(JSON.stringify(doc),before);
+  }
 });
