@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPixelBuffer, serializePixelBufferSource, compositePixelBufferLayers } from '../src/core/pixel-buffer.js';
-import { prepareNativeRgb16GroupPreview, prepareNativeRasterMaskPixels } from '../src/core/native-rgb16-isolated.js';
+import { nativeRgb16GroupWorkingBytes, nativeRgb16IsolatedGroup, prepareNativeRgb16GroupPreview, prepareNativeRasterMaskPixels } from '../src/core/native-rgb16-isolated.js';
 import { createPsdExportController } from '../src/document/psd-export-controller.js';
 import { encodePsd, encodePsb, decodePsd } from '../src/formats/psd.js';
 import { referenceNonSeparable } from '../tools/rgb16-non-separable-oracle.mjs';
@@ -1380,4 +1380,115 @@ test('root separable RGB16 request with two Normal isolated groups fails closed 
     await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
     assert.equal(JSON.stringify(doc),before);
   }
+});
+
+
+const topologyGroup=(id,parentGroupId=null,blendMode='source-over',opacity=1)=>({id,name:id,parentGroupId,blendMode,opacity,visible:true});
+const topologyWords={root:[20001,30003,40005,65535],a:[40007,20009,10011,49001],b:[16383,32769,60011,53003],c:[32769,32768,32767,42007],top:[50019,10021,30023,51001],mid:[10013,40015,20017,43005],d:[60001,10003,20007,57011]};
+const topologyRendering={createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}};
+const topologyExporter=()=>createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:topologyRendering});
+function topologyDoc(mode='source-over',shape='chain'){
+  const group=(id,parent,blend,opacity)=>topologyGroup(id,parent,blend,opacity);
+  const groups=[group('A',null,mode,.75),group('B',shape==='roots'?null:'A','multiply',.8),group('C',shape==='chain'?'B':shape==='siblings'?'A':null,'screen',.5),group('D',null,'hue',.65)];
+  groups[2].mask={enabled:true,invert:true,density:.5};
+  const layers=[layer('root',topologyWords.root),layer('a',topologyWords.a,'A'),layer('b',topologyWords.b,'B'),layer('c',topologyWords.c,'C'),layer('top',topologyWords.top,shape==='chain'?'B':shape==='siblings'?'A':'C',mode),layer('mid',topologyWords.mid,null,'overlay'),layer('d',topologyWords.d,'D')];
+  return {width:1,height:1,background:'transparent',paths:[],groups:groups.reverse(),layers};
+}
+test('generalized RGB16 independent numerical and Lr16 wire oracle',async()=>{
+  const E=[0,0,0,0],w=topologyWords,o=independentWordOver;
+  for(const shape of ['chain','siblings','roots'])for(const mode of ['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonSeparableModes]){
+    const doc=topologyDoc(mode,shape),before=JSON.stringify(doc),label=shape+'/'+mode;
+    let a=o(E,w.a,'source-over',1),b=o(E,w.b,'source-over',1),c=o(E,w.c,'source-over',1),expected=w.root;
+    if(shape==='chain'){
+      b=o(o(b,c,'screen',.5*128/255),w.top,mode,1);a=o(a,b,'multiply',.8);expected=o(expected,a,mode,.75);
+    }else if(shape==='siblings'){
+      a=o(o(o(a,b,'multiply',.8),c,'screen',.5*128/255),w.top,mode,1);expected=o(expected,a,mode,.75);
+    }else{
+      c=o(c,w.top,mode,1);expected=o(o(o(expected,a,mode,.75),b,'multiply',.8),c,'screen',.5*128/255);
+    }
+    expected=o(o(expected,w.mid,'overlay',1),w.d,'hue',.65);
+    const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:async()=>Uint8ClampedArray.of(255,255,255,128)});
+    assert.ok(preview,label);assert.deepEqual([...preview.data],expected,label);
+    const out=await topologyExporter().prepareDocument(doc);
+    assert.deepEqual([...out.compositePixelBuffer.data],expected,label);assert.equal(out.composite,null);
+    for(const encode of [encodePsd,encodePsb]){
+      const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+      const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10);
+      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected],label);
+      assertIndependentRgb16Wire(bytes,doc,w,{C:128},label);
+      const decoded=await decodePsd(bytes,{maxPixels:16,maxLayers:32});
+      assert.equal(decoded.groups.length,4,label);
+      for(const src of doc.groups){
+        const g=decoded.groups.find(x=>x.name===src.name);
+        assert.equal(g.parentKey||null,src.parentGroupId?decoded.groups.find(x=>x.name===src.parentGroupId).key:null,label);
+      }
+    }
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
+test('generalized RGB16 hidden ancestor skips descendant preview masks',async()=>{
+  for(const change of [g=>g.visible=false,g=>g.opacity=0]){
+    const doc=topologyDoc(),a=doc.groups.find(g=>g.id==='A');change(a);
+    doc.layers.find(l=>l.id==='c').mask={enabled:true};
+    const before=JSON.stringify(doc);
+    const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask(){throw Error('hidden descendant mask must not be prepared');}});
+    const out=await topologyExporter().prepareDocument(doc);
+    const expected=independentWordOver(independentWordOver(topologyWords.root,topologyWords.mid,'overlay',1),topologyWords.d,'hue',.65);
+    assert.deepEqual([...preview.data],expected);assert.deepEqual([...out.compositePixelBuffer.data],expected);
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
+test('generalized RGB16 graph, count, depth, intervals and budget reject before preparation',async()=>{
+  const normal=()=>{const doc=topologyDoc();for(const g of doc.groups)g.blendMode='source-over';for(const l of doc.layers)l.blendMode='source-over';return doc;};
+  for(const change of [
+    d=>d.groups.find(g=>g.id==='A').parentGroupId='C',
+    d=>d.groups.find(g=>g.id==='C').parentGroupId='missing',
+    d=>d.groups.find(g=>g.id==='C').parentGroupId='C',
+    d=>d.groups[0].id=d.groups[1].id,
+    d=>d.layers[0].id='A',
+    d=>d.layers[0].id=d.layers[1].id,
+    d=>d.layers[0].groupId='missing',
+    d=>d.layers.splice(3,0,layer('gap',[1,2,3,65535])),
+    d=>d.groups.push(topologyGroup('empty')),
+    d=>{d.width=100000;d.height=100000;},
+    d=>{d.groups.find(g=>g.id==='B').blendMode='pass-through';},
+    d=>{for(let i=0;i<33;i++){d.groups.push(topologyGroup('extra'+i));d.layers.push(layer('r'+i,[1,2,3,65535],'extra'+i));}},
+    d=>{let parent='C';for(let i=0;i<8;i++){const id='deep'+i;d.groups.push(topologyGroup(id,parent));parent=id;}d.layers[3].groupId=parent;},
+  ]){
+    const doc=normal();change(doc);const before=JSON.stringify(doc);
+    assert.equal(nativeRgb16IsolatedGroup(doc),null);
+    assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask(){throw Error('unexpected mask');}}),null);
+    await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
+    assert.equal(JSON.stringify(doc),before);
+  }
+});
+
+test('generalized RGB16 exact count and depth boundaries',async()=>{
+  for(const [count,chain] of [[32,false],[8,true]]){
+    const groups=[],layers=[];
+    for(let i=0;i<count;i++){
+      groups.unshift(topologyGroup('g'+i,chain&&i?'g'+(i-1):null));
+      layers.push(layer('l'+i,[20001,30003,40005,65535],'g'+i));
+    }
+    const doc={width:1,height:1,background:'transparent',paths:[],groups,layers};
+    assert.ok(nativeRgb16IsolatedGroup(doc));
+    const out=await controller().prepareDocument(doc);
+    assert.deepEqual([...out.compositePixelBuffer.data],[20001,30003,40005,65535]);
+    const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask(){throw Error('unexpected mask');}});
+    assert.deepEqual([...preview.data],[20001,30003,40005,65535]);
+  }
+});
+test('generalized RGB16 working byte preflight includes source and disabled export masks',async()=>{
+  const doc=topologyDoc();
+  assert.equal(nativeRgb16GroupWorkingBytes(doc),40+16+7*16);
+  doc.groups.find(g=>g.id==='C').mask.enabled=false;
+  assert.equal(nativeRgb16GroupWorkingBytes(doc),40+16+7*16);
+  assert.equal(nativeRgb16GroupWorkingBytes(doc,{preview:true}),48+7*16);
+  // Large declared source makes the total exceed the cap without allocating it.
+  const source=doc.layers[0].highDepthSource;
+  Object.assign(source,{width:8192,height:4096,rawBytes:8192*4096*8});
+  assert.ok(nativeRgb16GroupWorkingBytes(doc)>256*1024*1024);
+  await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
+  assert.equal(await prepareNativeRgb16GroupPreview(doc,{prepareMask(){throw Error('unexpected mask');}}),null);
+  source.rawBytes=1;assert.equal(nativeRgb16GroupWorkingBytes(doc),Infinity);
 });
