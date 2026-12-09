@@ -461,7 +461,7 @@ test('nested RGB16 unsupported topology stays explicit even with a supported non
       layer('inner top',[60000,10000,20000,65535],'inner')];
     return doc;
   };
-  for(const change of [d=>d.groups[1].parentGroupId=null,d=>d.groups[1].blendMode='pass-through',
+  for(const change of [d=>{d.groups[1].parentGroupId=null;d.layers[0].blendMode='multiply';},d=>d.groups[1].blendMode='pass-through',
     d=>d.layers.push(layer('outer top',[1,2,3,65535],'g'),layer('inner split',[4,5,6,65535],'inner')),
     d=>d.layers.splice(2,0,layer('root split',[1,2,3,65535])),
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over',visible:true,opacity:1}),
@@ -696,7 +696,7 @@ test('native advanced RGB16 display path keeps unsupported preview states on the
   };
   const maskPort=()=>{throw Error('unexpected mask preparation');};
   const variants=[
-    d=>{d.groups[1].parentGroupId=null;d.groups[1].blendMode='color';d.layers[2].blendMode='hue';},
+    d=>{d.groups[1].parentGroupId=null;d.groups[1].blendMode='color';d.layers[2].blendMode='hue';d.layers[0].blendMode='multiply';},
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over'}),
     d=>d.layers[2].blendMode='unsupported',
     d=>d.groups[1].blendMode='pass-through',
@@ -926,18 +926,19 @@ test('independent RGB16 topology rejects malformed or out-of-scope plans before 
     d=>d.layers.push(layer('split',[1,2,3,65535],'a')),
     d=>d.groups.push({id:'c',blendMode:'source-over'}),
     d=>d.groups[1].blendMode='pass-through',
-    d=>d.layers[3].blendMode='difference',
+    d=>d.layers[0].blendMode='difference',
     d=>d.layers[2].blendMode='exclusion',
-    d=>d.layers[3].blendMode='soft-light',
-    d=>d.layers[3].blendMode='color-dodge',
+    d=>d.layers[0].blendMode='soft-light',
+    d=>d.layers[0].blendMode='color-dodge',
     d=>d.layers[2].blendMode='color-burn',
-    d=>d.layers[3].blendMode='color',
+    d=>d.layers[0].blendMode='color',
     d=>d.layers[2].blendMode='multiply',
     d=>d.layers[2].blendMode='overlay',
-    d=>d.layers[3].blendMode='hard-light',
-    d=>d.layers[3].blendMode='luminosity',
+    d=>d.layers[0].blendMode='hard-light',
+    d=>d.layers[0].blendMode='luminosity',
     d=>d.layers[3].clipping=true,
-    d=>d.layers[3].blendMode='darken',
+    d=>d.layers[0].blendMode='darken',
+    d=>d.layers[3].blendMode='unsupported',
     d=>d.layers[2].blendMode='lighten',
     d=>d.layers[3].type='adjustment',
     d=>d.layers[3].rotation=15,
@@ -1013,9 +1014,9 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
   assert.equal(ascii(pos,8),wide?'8B64Lr16':'8BIMLr16');
   const infoEnd=pos+8+step+lengthAt(pos+8);pos+=8+step;
   assert.equal(infoEnd,maskEnd,label);
-  assert.equal(v.getInt16(pos,false),-8);pos+=2;
+  const recordCount=doc.layers.length+2*doc.groups.length; assert.equal(v.getInt16(pos,false),-recordCount);pos+=2;
   const records=[];
-  for(let i=0;i<8;i++){
+  for(let i=0;i<recordCount;i++){
     const rect=Array.from({length:4},(_,j)=>v.getInt32(pos+4*j,false));pos+=16;
     const count=u16(pos);pos+=2;
     const channels=[];
@@ -1046,12 +1047,12 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
     records.push({name,rect,channels,key,opacity,visible,divider,sectionKey});
   }
   const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite',difference:'diff',exclusion:'smud','soft-light':'sLit','color-dodge':'div ','color-burn':'idiv',color:'colr',hue:'hue ',saturation:'sat ',luminosity:'lum '};
-  const names=[];
-  for(const layer of [...doc.layers].reverse()){
-    const group=doc.groups.find(g=>g.id===layer.groupId);
-    if(group)names.push(['</Layer group>',3]);
+  const names=[], ordered=[...doc.layers].reverse();
+  for(let i=0;i<ordered.length;i++){
+    const layer=ordered[i],group=doc.groups.find(g=>g.id===layer.groupId);
+    if(group&&ordered[i-1]?.groupId!==group.id)names.push(['</Layer group>',3]);
     names.push([layer.name,0]);
-    if(group)names.push([group.name,1]);
+    if(group&&ordered[i+1]?.groupId!==group.id)names.push([group.name,1]);
   }
   assert.deepEqual(records.map(r=>[r.name,r.divider]),names,label);
   for(const record of records){
@@ -1066,22 +1067,22 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
     }
     if(raster){
       assert.deepEqual(record.rect,[0,0,1,1],label);
-      assert.equal(record.key,'norm',label);
+      assert.equal(record.key,blendKeys[raster.blendMode],label);
       assert.equal(record.visible,raster.visible!==false,label);
       assert.equal(record.opacity,Math.round(raster.opacity*255),label);
-      assert.deepEqual(record.channels.map(c=>c.id).sort((a,b)=>a-b),[-1,0,1,2],label);
+      assert.deepEqual(record.channels.map(c=>c.id).sort((a,b)=>a-b),raster.mask?[-2,-1,0,1,2]:[-1,0,1,2],label);
     }
     for(const channel of record.channels){
       assert.ok(channel.length>=2&&pos+channel.length<=infoEnd,label);
-      if(raster){
+      if(raster&&channel.id!==-2){
         assert.equal(channel.length,4,label);
         assert.equal(u16(pos),0,label);
         assert.equal(u16(pos+2),expected[raster.name][channel.id===-1?3:channel.id],label);
       }
-      if(group&&channel.id===-2){
+      if((group||raster)&&channel.id===-2){
         assert.equal(channel.length,4,label);
         assert.equal(u16(pos),0,label);
-        assert.equal(u16(pos+2),maskAlpha*257,label);
+        assert.equal(u16(pos+2),(typeof maskAlpha==="number"?maskAlpha:maskAlpha[record.name])*257,label);
       }
       pos+=channel.length;
     }
@@ -1091,7 +1092,7 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
 }
 
 
-async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
+function independentWordOver(b,s,m,k){
   const M=65535;
   const blend=(b,s,m)=>{
     switch(m){
@@ -1119,6 +1120,12 @@ async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
     const mixed=nonSeparableModes.includes(m)?referenceNonSeparable(b,s,m):b.slice(0,3).map((v,i)=>blend(v,s[i],m));
     return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+mixed[i]*ab*as)/ao)).concat(Math.round(ao*M));
   };
+  return over(b,s,m,k);
+}
+
+async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
+  const M=65535;
+  const over=independentWordOver;
   const fixtures=[
     {root:[32767,32768,65535,M],a:[32768,32767,0,M],mid:[10013,40015,20017,M],b:[0,M,32768,M],opaque:true},
     {root:[19003,30007,40011,31001],a:[40013,20017,10019,41003],mid:[10021,40023,20025,51007],b:[50027,10029,30031,61009]},
@@ -1219,3 +1226,67 @@ test('independent RGB16 Dodge/Burn group boundaries: ordered pairs, singularitie
 
 test('independent RGB16 non-separable group boundaries: 112 ordered pairs, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
   [...independentContrastModes,'darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonSeparableModes],(a,b)=>[a,b].some(m=>nonSeparableModes.includes(m)),112));
+
+test('independent RGB16 raster modes inside either or both roots preserve exact words and editable masks',async()=>{
+  const M=65535;
+  const modes=['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonSeparableModes];
+  const rendering={createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},renderLayer(){throw Error('unexpected rasterization');},renderDocument(){throw Error('unexpected display composite');}};
+  const exporter=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering});
+  const fixtures=[
+    {a:[32767,32768,32769,M],at:[32769,32768,32767,M],b:[16383,16384,16385,M],bt:[M,32768,0,M]},
+    {a:[20007,50009,32768,40015],at:[60013,10017,32767,50021],b:[10003,20007,60011,41003],bt:[40013,20017,10019,51007],masked:true},
+    {a:[0,M,1,M],at:[M,0,M-1,M],b:[M,0,32768,M],bt:[0,M,32767,M]},
+    {a:[0,0,0,0],at:[10013,60017,30019,50021],b:[32768,32767,1,M],bt:[M,0,M,0],masked:true},
+    {a:[32768,32768,32768,M],at:[M,0,M,M],b:[0,M,0,M],bt:[M,M,0,M],hidden:true},
+    {a:[M,0,1,M],at:[0,M,M,M],b:[32769,32768,32767,M],bt:[32767,32768,32769,M],zero:true},
+    {a:[1,M-1,32767,M],at:[M-1,1,M,M],b:[M,0,1,M],bt:[M-1,1,0,M],masked:true,reverse:true},
+    {a:[35345,35345,M,M],at:[M,0,0,M],b:[0,0,M,M],bt:[M,M,0,M],hiddenGroup:true},
+  ];
+  let cases=0;
+  for(const mode of modes)for(const position of ['a','b','both'])for(const [aMode,bMode] of [['source-over','source-over'],['multiply','screen'],['color-dodge','hue']])for(const f of fixtures){
+    const doc=independentGroups(),root=[19003,30007,40011,31001],mid=[10021,40023,20025,51007];
+    const am=position==='b'?'source-over':mode,bm=position==='a'?'source-over':position==='both'?modes[(modes.indexOf(mode)+5)%modes.length]:mode;
+    const ab=layer('a base',f.a,'a'),at=layer('a top',f.at,'a',am),bb=layer('b base',f.b,'b'),bt=layer('b top',f.bt,'b',bm);
+    if(f.masked){Object.assign(at,{opacity:.75,mask:{enabled:true,invert:true,density:.25}});Object.assign(bt,{opacity:.5,mask:{enabled:true,invert:true,density:.5}});}
+    if(f.hidden)at.visible=false;
+    if(f.zero){at.opacity=0;bt.mask={enabled:true,invert:true,density:1};}
+    const middle=layer('middle',mid);middle.opacity=.5;
+    doc.layers=[layer('root',root),...(f.reverse?[bb,bt]:[ab,at]),middle,...(f.reverse?[ab,at]:[bb,bt])];
+    Object.assign(doc.groups[0],{blendMode:aMode,opacity:f.masked?.75:1,visible:!f.hiddenGroup,...(f.masked?{mask:{enabled:true,invert:true,density:.5}}:{})});
+    Object.assign(doc.groups[1],{blendMode:bMode,opacity:f.masked?.25:1});
+    doc.groups.reverse();
+    const empty=[0,0,0,0];
+    const a=independentWordOver(independentWordOver(empty,f.a,'source-over',1),f.at,am,f.hidden||f.zero?0:f.masked?.75*191/255:1);
+    const b=independentWordOver(independentWordOver(empty,f.b,'source-over',1),f.bt,bm,f.zero?0:f.masked?.5*128/255:1);
+    const ka=f.hiddenGroup?0:f.masked?.75*128/255:1,kb=f.masked?.25:1;
+    const r=independentWordOver(empty,root,'source-over',1);
+    const expected=f.reverse?independentWordOver(independentWordOver(independentWordOver(r,b,bMode,kb),mid,'source-over',.5),a,aMode,ka):
+      independentWordOver(independentWordOver(independentWordOver(r,a,aMode,ka),mid,'source-over',.5),b,bMode,kb);
+    const label=mode+'/'+position+'/'+aMode+'/'+bMode+' '+JSON.stringify(f),before=JSON.stringify(doc);
+    const out=await exporter.prepareDocument(doc);
+    assert.equal(out.composite,null,label);
+    assert.deepEqual([...out.compositePixelBuffer.data],expected,label);
+    const preview=await prepareNativeRgb16GroupPreview(doc,{prepareMask:(item,bounds)=>prepareNativeRasterMaskPixels(item,bounds,rendering)});
+    assert.ok(preview,'typed preview '+label);
+    assert.deepEqual([...preview.data],expected,'preview '+label);
+    const words={root,middle:mid,'a base':f.a,'a top':f.at,'b base':f.b,'b top':f.bt};
+    const maskWords={'A':128,'a top':191,'b top':f.zero?0:128};
+    for(const encode of [encodePsd,encodePsb]){
+      const bytes=new Uint8Array(encode({width:1,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+      const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-10,10),alpha=expected[3]/M;
+      assert.deepEqual([0,2,4,6,8].map(i=>raw.getUint16(i,false)),[0,...expected.slice(0,3).map(v=>alpha>0&&alpha<1?Math.round(v*alpha+M*(1-alpha)):v),expected[3]],label);
+      assertIndependentRgb16Wire(bytes,doc,words,maskWords,label);
+      const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+      assert.equal(parsed.groups.length,2,label);
+      for(const src of doc.layers){
+        const dst=parsed.layers.find(l=>l.name===src.name);
+        assert.equal(dst.blendMode,src.blendMode,label);
+        assert.equal(dst.groupKey||null,src.groupId?parsed.groups.find(g=>g.name===src.groupId.toUpperCase()).key:null,label);
+        assert.deepEqual([...dst.pixelBuffer.data],words[src.name],label);
+      }
+    }
+    assert.equal(JSON.stringify(doc),before);
+    cases++;
+  }
+  assert.equal(cases,modes.length*3*3*fixtures.length);
+});

@@ -17632,14 +17632,14 @@ function nativeRgb16IsolatedGroup(exportDoc){
   const roots=groups.filter(group=>!group.parentGroupId);
   const independent=roots.length===2;
   if(!roots.length||(!independent&&groups.some(group=>group!==roots[0]&&group.parentGroupId!==roots[0].id)))return null;
-  // Independent roots use the common bounded group mode allowlist above; rasters remain Normal only.
+  // Both topologies allow the common modes inside groups; root rasters remain Normal for two groups.
   const layerIds=new Set(ids);
   const intervals=new Map(groups.map(group=>[group.id,{first:-1,last:-1,count:0}]));
   for(let i=0;i<exportDoc.layers.length;i++){
     const layer=exportDoc.layers[i],mode=layer.blendMode||'source-over';
     if(!layer.id||layerIds.has(layer.id)||!modes.includes(mode)||
       (layer.groupId&&!ids.has(layer.groupId))||
-      ((independent||(groups.length===2&&!layer.groupId))&&mode!=='source-over'))return null;
+      (groups.length===2&&!layer.groupId&&mode!=='source-over'))return null;
     layerIds.add(layer.id);
     for(let group=byId.get(layer.groupId);group;group=byId.get(group.parentGroupId)){
       const range=intervals.get(group.id);

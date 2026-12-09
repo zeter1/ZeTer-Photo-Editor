@@ -1,5 +1,7 @@
 # CAP-PSD-NATIVE-INDEPENDENT-ISOLATED-RGB16-NON-SEPARABLE
 
+#447 ACCEPTED (bounded group-boundary modes), v1.55.0 build 2d6af54ae4a0e10d; accepted main dfdb851ca73561d0032b2269edc5db1d1272be2d, Core 48266488166 and Independent 48266488025 SUCCESS, 13/13 jobs, 1949/1949 tests, 27 Chromium journeys/54 roundtrips and 16 ZIPs audited. [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/447#issuecomment-7546328871). Current base #448 6cea3e0cc349391bbb06b7a6b3a804e3b3f5c81e adds CI coverage reporting; Core 48272231285 SUCCESS, no Independent push run returned.
+
 2026-12-09 — P1 HIGH / IN PROGRESS, Definition of Ready (pre-code).
 Base main 70c7a1f0e1c5b14d6d57e662cfff5c5e1a6dd684, tree 633480dbbfafb2d06a08f3f4aaa4bbe3bb512c7d; clean local equivalent 98d0e404ae5c02cd3818dce8dfeb8eb999adfbd2.
 Exactly two independent root isolated encoded-sRGB16 groups; allow Hue/Saturation/Color/Luminosity at either boundary using existing native group compositor. Normal raster children and all existing topology, ICC, mask, geometry, precision, resource guards unchanged. No Adobe parity. No source mutation. Rollback: ordinary revert of scoped candidate.
