@@ -1,10 +1,11 @@
 
 import {createPixelBuffer,deserializePixelBufferSource} from '../src/core/pixel-buffer.js';
 import {encodePsd,decodePsd} from '../src/formats/psd.js';
+import {referenceNonSeparable} from './rgb16-non-separable-oracle.mjs';
 
 // Real file:// Chromium journey using a synthetic, non-8-bit-aligned RGB16 fixture.
 export async function verifyRgb16IndependentGroupsUi(client,harness){
-  for(const [aMode,bMode,edited] of [['multiply','screen'],['overlay','hard-light'],['hard-light','overlay'],['darken','lighten','A'],['lighten','darken','A'],['darken','lighten','B'],['lighten','darken','B'],['difference','exclusion','A'],['exclusion','difference','A'],['difference','exclusion','B'],['exclusion','difference','B'],['soft-light','overlay','A'],['overlay','soft-light','B'],['soft-light','soft-light','A'],['soft-light','soft-light','B'],['color-dodge','color-burn','A'],['color-burn','color-dodge','B'],['color-burn','color-dodge','A'],['color-dodge','color-burn','B']]){
+  for(const [aMode,bMode,edited] of [['multiply','screen'],['overlay','hard-light'],['hard-light','overlay'],['darken','lighten','A'],['lighten','darken','A'],['darken','lighten','B'],['lighten','darken','B'],['difference','exclusion','A'],['exclusion','difference','A'],['difference','exclusion','B'],['exclusion','difference','B'],['soft-light','overlay','A'],['overlay','soft-light','B'],['soft-light','soft-light','A'],['soft-light','soft-light','B'],['color-dodge','color-burn','A'],['color-burn','color-dodge','B'],['color-burn','color-dodge','A'],['color-dodge','color-burn','B'],['color','hue','A'],['hue','color','A'],['color','hue','B'],['hue','color','B'],['saturation','luminosity','A'],['luminosity','saturation','A'],['saturation','luminosity','B'],['luminosity','saturation','B']]){
     await verifyPair(client,harness,aMode,bMode,edited);
   }
 }
@@ -41,11 +42,14 @@ async function verifyPair(client,{evaluate,waitFor,assert},aMode,bMode,edited='B
       default:return s;
     }
   };
-  const expected=mode=>root.slice(0,3).map((v,i)=>{
-    const afterA=Math.round(blend(v,a[i],edited==='A'?mode:aMode));
-    const afterMid=Math.round(afterA+(mid[i]-afterA)*128/255);
-    return Math.round(blend(afterMid,b[i],edited==='B'?mode:bMode));
-  }).concat(65535);
+  const nonsep=['color','hue','saturation','luminosity'];
+  const opaqueBlend=(back,source,mode)=>(nonsep.includes(mode)?referenceNonSeparable(back,source,mode):
+    back.slice(0,3).map((v,i)=>blend(v,source[i],mode))).map(Math.round);
+  const expected=mode=>{
+    const afterA=opaqueBlend(root,a,edited==='A'?mode:aMode);
+    const afterMid=afterA.map((v,i)=>Math.round(v+(mid[i]-v)*128/255));
+    return opaqueBlend(afterMid,b,edited==='B'?mode:bMode).concat(65535);
+  };
   const pixels=words=>createPixelBuffer({width:2,height:2,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(Array.from({length:4},()=>words).flat())});
   const raster=(name,words,groupKey=null,opacity=1)=>({name,groupKey,x:0,y:0,width:2,height:2,pixelBuffer:pixels(words),blendMode:'source-over',opacity,visible:true});
   const fixture=encodePsd({width:2,height:2,bitsPerChannel:16,colorMode:3,

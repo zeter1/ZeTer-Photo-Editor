@@ -696,7 +696,7 @@ test('native advanced RGB16 display path keeps unsupported preview states on the
   };
   const maskPort=()=>{throw Error('unexpected mask preparation');};
   const variants=[
-    d=>{d.groups[1].parentGroupId=null;d.groups[1].blendMode='color';},
+    d=>{d.groups[1].parentGroupId=null;d.groups[1].blendMode='color';d.layers[2].blendMode='hue';},
     d=>d.groups.push({id:'deep',parentGroupId:'inner',blendMode:'source-over'}),
     d=>d.layers[2].blendMode='unsupported',
     d=>d.groups[1].blendMode='pass-through',
@@ -916,7 +916,7 @@ test('two independent RGB16 isolated groups composite in layer order, preserve P
   }
 });
 test('independent RGB16 topology rejects malformed or out-of-scope plans before masks or Canvas',async()=>{
-  for(const mode of ['multiply','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'])for(const change of [
+  for(const mode of ['multiply','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonSeparableModes])for(const change of [
     d=>d.groups[1].id='a',
     d=>d.layers[2].id='a',
     d=>d.layers[2].id='root',
@@ -931,7 +931,7 @@ test('independent RGB16 topology rejects malformed or out-of-scope plans before 
     d=>d.layers[3].blendMode='soft-light',
     d=>d.layers[3].blendMode='color-dodge',
     d=>d.layers[2].blendMode='color-burn',
-    d=>d.groups[0].blendMode='color',
+    d=>d.layers[3].blendMode='color',
     d=>d.layers[2].blendMode='multiply',
     d=>d.layers[2].blendMode='overlay',
     d=>d.layers[3].blendMode='hard-light',
@@ -1045,7 +1045,7 @@ function assertIndependentRgb16Wire(bytes,doc,expected,maskAlpha,label){
     assert.equal(pos,extraEnd);
     records.push({name,rect,channels,key,opacity,visible,divider,sectionKey});
   }
-  const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite',difference:'diff',exclusion:'smud','soft-light':'sLit','color-dodge':'div ','color-burn':'idiv'};
+  const blendKeys={'source-over':'norm',multiply:'mul ',screen:'scrn',overlay:'over','hard-light':'hLit',darken:'dark',lighten:'lite',difference:'diff',exclusion:'smud','soft-light':'sLit','color-dodge':'div ','color-burn':'idiv',color:'colr',hue:'hue ',saturation:'sat ',luminosity:'lum '};
   const names=[];
   for(const layer of [...doc.layers].reverse()){
     const group=doc.groups.find(g=>g.id===layer.groupId);
@@ -1116,7 +1116,8 @@ async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
   const over=(b,s,m,k)=>{
     const ab=b[3]/M,as=s[3]/M*k,ao=as+ab*(1-as);
     if(!as)return b.slice();
-    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+blend(v,s[i],m)*ab*as)/ao)).concat(Math.round(ao*M));
+    const mixed=nonSeparableModes.includes(m)?referenceNonSeparable(b,s,m):b.slice(0,3).map((v,i)=>blend(v,s[i],m));
+    return b.slice(0,3).map((v,i)=>Math.round((v*ab*(1-as)+s[i]*as*(1-ab)+mixed[i]*ab*as)/ao)).concat(Math.round(ao*M));
   };
   const fixtures=[
     {root:[32767,32768,65535,M],a:[32768,32767,0,M],mid:[10013,40015,20017,M],b:[0,M,32768,M],opaque:true},
@@ -1139,6 +1140,16 @@ async function verifyIndependentRgb16Pairs(modes,includePair,pairCount){
     {root:[0,M,M,M],a:[M,0,M,M],mid:[0,0,0,0],b:[0,M,0,M],opaque:true,reverse:true},
     {root:[1,M-1,32767,M],a:[M-1,1,M,M],mid:[0,0,0,0],b:[1,M-1,0,M],opaque:true},
     {root:[0,M,1,32768],a:[M,0,M-1,41003],mid:[0,0,0,0],b:[M-1,1,0,51007]}
+  );
+  if(modes.includes('color'))fixtures.push(
+    {root:[0,0,0,M],a:[M,0,0,M],mid:[0,0,0,0],b:[0,M,M,M],opaque:true},
+    {root:[M,M,M,M],a:[0,0,M,M],mid:[0,0,0,0],b:[M,M,0,M],opaque:true},
+    {root:[1,1,1,M],a:[32768,32768,32768,M],mid:[0,0,0,0],b:[M-1,M-1,M-1,M],opaque:true},
+    {root:[M,0,0,M],a:[0,0,M,M],mid:[0,0,0,0],b:[0,M,0,M],opaque:true},
+    {root:[32767,32768,32769,M],a:[M-1,M,M,M],mid:[0,0,0,0],b:[0,1,1,M],opaque:true},
+    {root:[M,M-1,0,M],a:[1,1,0,M],mid:[0,0,0,0],b:[M,1,M,M],opaque:true,reverse:true},
+    {root:[M,0,M,10001],a:[0,M,0,M],mid:[0,0,0,0],b:[32768,32768,32768,M]},
+    {root:[M,0,0,M],a:[35345,35345,M,M],mid:[0,0,0,0],b:[35345,35345,M,M],opaque:true}
   );
   const exporter=createPsdExportController({vectors:{exportPsdVectorMask:()=>null},rendering:{
     createCanvas(){return {getContext(){return {fillRect(){},getImageData(){return {data:Uint8ClampedArray.of(255,255,255,255)};}};}};},
@@ -1205,3 +1216,6 @@ test('independent RGB16 Soft Light group boundaries: ordered pairs, both piecewi
 
 test('independent RGB16 Dodge/Burn group boundaries: ordered pairs, singularities, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
   [...independentContrastModes,'darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'],(a,b)=>[a,b].some(m=>m==='color-dodge'||m==='color-burn'),44));
+
+test('independent RGB16 non-separable group boundaries: 112 ordered pairs, word oracle, PSD/PSB, typed preview',()=>verifyIndependentRgb16Pairs(
+  [...independentContrastModes,'darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn',...nonSeparableModes],(a,b)=>[a,b].some(m=>nonSeparableModes.includes(m)),112));

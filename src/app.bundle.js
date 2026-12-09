@@ -17632,8 +17632,7 @@ function nativeRgb16IsolatedGroup(exportDoc){
   const roots=groups.filter(group=>!group.parentGroupId);
   const independent=roots.length===2;
   if(!roots.length||(!independent&&groups.some(group=>group!==roots[0]&&group.parentGroupId!==roots[0].id)))return null;
-  // Independent roots: bounded Normal/Multiply/Screen/Overlay/Hard Light/Darken/Lighten/Difference/Exclusion/Soft Light/Color Dodge/Color Burn groups, Normal rasters.
-  if(independent&&groups.some(group=>!['source-over','multiply','screen','overlay','hard-light','darken','lighten','difference','exclusion','soft-light','color-dodge','color-burn'].includes(group.blendMode)))return null;
+  // Independent roots use the common bounded group mode allowlist above; rasters remain Normal only.
   const layerIds=new Set(ids);
   const intervals=new Map(groups.map(group=>[group.id,{first:-1,last:-1,count:0}]));
   for(let i=0;i<exportDoc.layers.length;i++){
