@@ -1,10 +1,20 @@
-## 1.60.0 — текущая версия: RGB16 isolated group clipping base (2026-12-09)
+## 1.60.0 — текущая версия: изолированная RGB16-группа как база обтравки (2026-12-09)
 
-- Isolated group as base for contiguous same-parent raster clips, native preview/export, group matte and metadata preserved. Existing 32/256 MiB estimated budgets unchanged.
+**Причина и результат:** В 16-битном документе изолированная группа может служить основой обтравки соседних растровых слоёв того же родителя. Предпросмотр и PSD/PSB используют нативные данные, а структура группы сохраняется. Ограничения памяти и непроверенная совместимость с Adobe остаются важны.
+
+<!-- changelog-contract:v1 -->
+
+Единственный журнал проекта. Старые сведения описывают свою версию. [Правила будущих записей](docs/development/CHANGELOG_GUIDE.md) · [Первоначальный текст](https://github.com/zeter1/ZeTer-Photo-Editor/blob/3f8f750f997834c5e2985758d23462d37dfbd6a0/CHANGELOG.md).
+
+**Крупные этапы развития:** Ранние версии развивали редактор слоёв, трансформацию и аварийное автосохранение. Затем появились маски, Smart Objects, Smart Filters, цветовые профили, CMYK, корректирующие слои, Content-Aware Fill и дальнейшая поддержка высокобитных данных и PSD/PSB. Последние версии уточняют нативное смешивание RGB16 и обтравочные слои. Ограничения каждого этапа и статусы приёмки сохранены ниже.
+
+- Изолированная группа служит базой обтравки непрерывных растровых слоёв одного родителя; нативные предпросмотр и экспорт, маска группы и метаданные сохранены. Прежние расчётные бюджеты памяти 32/256 MiB не изменены.
 - Приёмка #454 завершена в ограниченном scope: 1966/1966 Node, 13/13 CI jobs, 8/8 Chromium PSD/PSB, 39/39 свежих архивов; [доказательства exact-main](https://github.com/zeter1/ZeTer-Photo-Editor/pull/454#issuecomment-7556296872). Локально 85/85 профильных тестов и RED/GREEN/mutation; полный тяжёлый Windows check не запускался. Clipped group entry остаётся отдельным дефектом; внешняя Adobe-совместимость и измеренный peak RSS не подтверждены.
 - Prior v1.59.0 accepted bounded: 2026-12-09 — **#453 ACCEPTED (bounded)**, CAP-PSD-NATIVE-RGB16-CLIPPING, v1.59.0 / 9a04543a6905c91a. Exact main 6cb25faa118709f347a9f8b119db419ae0cc8d70, tree b56d642690ff6926f367445242298514b1676a99. [Acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/453#issuecomment-7554757124), [Core](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48324082266), [Independent](https://github.com/zeter1/ZeTer-Photo-Editor/actions/runs/48324081964). Exact push attempt 1: 13/13 jobs and checkout SHA, 1963/1963 Node, 4/4 new Chromium format checks, 39/39 fresh ZIP size/SHA256/CRC (27,892,730 B), 253 JSON, 14 summaries/42 receipts, duplicate ledger, source pins, independent Lr16/Lr32 and merged sample hashes PASS. Raster clipping only; no Adobe parity, measured peak RSS or Windows full check. CAP-16 and PSD remain IN PROGRESS.
 
-## 1.59.0 — предыдущая версия: native RGB16 raster clipping (2026-12-09)
+## 1.59.0 — предыдущая версия: нативная обтравка растров RGB16 (2026-12-09)
+
+**Причина и результат:** При использовании обтравочных слоёв изображение не должно выходить за прозрачные границы базы и изменять её непрозрачность. Исправление касается заявленной растровой RGB16-конфигурации; дополнительные типы слоёв не следует считать поддержанными.
 
 - Исправлено: обтравочные растровые слои в encoded-sRGB16 больше не увеличивают alpha базового слоя и не рисуют за его пределами. Общий typed композитор preview и PSD/PSB; contiguous raster stack одного родителя, 16 поддерживаемых blend modes, маски/opacity, скрытая база и вложенные isolated groups. Исходные Uint16 и editable clipping metadata сохраняются.
 - Неподдерживаемые native комбинации (orphan, группа как clipping base, adjustment, vector mask, ICC/CMYK/HDR, pass-through, transform/filter/style) не включены в новый контракт; оценка working bytes включает clipping scratch. Лимиты 32/256 MiB сохранены.
@@ -12,20 +22,28 @@
 
 ## 1.58.0 — предыдущая версия: обобщённая топология изолированных RGB16-групп (2026-12-09)
 
+**Причина и результат:** Поддержаны более сложные вложенные изолированные группы в RGB16 — до 32 групп и восьми уровней. Это расширяет допустимую структуру редактируемого PSD/PSB без увеличения бюджетов памяти.
+
 - Добавлено: до 32 непустых изолированных encoded-sRGB16 групп и до восьми уровней вложенности; все 16 поддерживаемых режимов на границах групп и растров, в том числе смешанные деревья. Общий native preview / PSD/PSB compositor; валидируются граф, ID, непрерывные интервалы, видимость предков и оценка памяти до декодирования. Лимиты 32 MiB preview и 256 MiB native composite не повышены.
 - Проверено локально: 48 новых численных сочетаний, 96 PSD/PSB проверок Lr16 и merged words, скрытые предки, границы количества/глубины и отказ до аллокаций. Полная Adobe-совместимость и измеренный peak RSS не подтверждены. Chromium и exact CI — обязательные gates кандидата.
 
 ## 1.57.0 — предыдущая версия: корневые растры в двух изолированных RGB16-группах (2026-12-09)
+
+**Причина и результат:** Растры в корне документа могут использовать поддержанные режимы наложения до, между и после групп. Предпросмотр и экспорт используют общий расчёт.
 
 - Добавлено: все 16 поддерживаемых режимов наложения корневых растров до, между и после двух независимых изолированных encoded-sRGB16 групп либо вне двух вложенных групп. Нативный предпросмотр и редактируемый PSD/PSB используют общий композитор; остальные ограничения сохранены.
 - Проверено локально: 960 сочетаний с независимым численным и бинарным оракулом, профильные тесты 49/49; неподдерживаемые сочетания в новом контракте не переходят в Canvas8 при экспорте. Полная совместимость с Adobe не подтверждена.
 
 ## 1.56.0 — предыдущая версия: режимы растровых слоёв в двух независимых RGB16-группах (2026-12-09)
 
+**Причина и результат:** Внутри двух независимых RGB16-групп доступны все 16 поддерживаемых режимов растровых слоёв; внешние растры в этом этапе остаются Normal.
+
 - Добавлено: все 16 поддерживаемых режимов наложения растровых слоёв внутри каждой из двух независимых корневых изолированных encoded-sRGB16 групп; нативный предпросмотр и редактируемый PSD/PSB. Корневые растры вне групп остаются Normal.
 - Проверено: 1152 синтетических сочетания, независимый оракул 16-битных слов и сырые каналы PSD/PSB, маски, прозрачность, порядок и неизменность источников. Профильный набор 47/47. Полная совместимость с Adobe не подтверждена.
 
 ## 1.55.0 — предыдущая версия: Hue, Saturation, Color и Luminosity в двух независимых RGB16-группах (2026-12-09)
+
+**Причина и результат:** Завершён набор поддерживаемых режимов смешивания на границах двух независимых групп — Hue, Saturation, Color и Luminosity добавлены к предыдущим.
 
 - Добавлено: точный нативный предпросмотр и редактируемый PSD/PSB для четырёх оставшихся режимов на обеих границах двух независимых корневых изолированных encoded-sRGB16 групп. Все 16 режимов групп используют общий композитор; растровые слои остаются Normal, прежние ограничения сохранены.
 - Профильные проверки: 112 новых упорядоченных сочетаний на 24 синтетических наборах, независимый оракул 16-битных слов, сырые объединённые и редактируемые каналы PSD/PSB, маски, прозрачность, порядок и округление. Полная совместимость с Adobe не подтверждена.
@@ -36,15 +54,21 @@
 
 ## 1.54.0 — предыдущая версия: Color Dodge и Color Burn в двух независимых RGB16-группах (2026-12-06)
 
+**Причина и результат:** Расширена обработка режимов Color Dodge и Color Burn в двух независимых RGB16-группах при сохранении нативного предпросмотра и редактируемого экспорта.
+
 - Добавлено: точный нативный предпросмотр и редактируемый PSD/PSB для Color Dodge и Color Burn на обеих границах двух независимых корневых изолированных encoded-sRGB16 групп; прежние ограничения и Normal растры сохранены.
 - Профильные проверки: 44 новых упорядоченных сочетания на 16 синтетических наборах, независимый оракул 16-битных слов, проверка граничных значений и редактируемых каналов PSD/PSB. Реальные браузерные проверки и CI подлежат отдельной приёмке; Adobe-authored oracle не подтверждён.
 
 ## 1.53.0 — предыдущая версия: Soft Light в двух независимых RGB16-группах (2026-12-06)
 
+**Причина и результат:** Режим Soft Light в двух изолированных группах получил нативную обработку RGB16; остальные границы прежнего контракта сохранены.
+
 - Добавлено: точный нативный предпросмотр и редактируемый PSD/PSB для Soft Light на обеих границах двух независимых корневых изолированных encoded-sRGB16 групп; прежние ограничения и Normal растры сохранены.
 - Профильные проверки: 19 новых упорядоченных сочетаний на 12 синтетических наборах, независимый оракул 16-битных слов, проверка редактируемых каналов PSD/PSB. Реальные браузерные проверки и CI подлежат отдельной приёмке; Adobe-authored oracle не подтверждён.
 
 ## 1.52.0 — предыдущая версия: Difference и Exclusion в двух независимых RGB16-группах (2026-12-06)
+
+**Причина и результат:** Режимы Difference и Exclusion добавлены в нативную обработку двух групп; отдельно улучшена безопасность завершения тестового Chromium.
 
 - Исправлено: основной Worker-control smoke подтверждает выход собственного launcher Chromium перед удалением временного профиля, сохраняет профиль при неподтверждённом выходе и не теряет первичную ошибку при сбое cleanup; production/runtime и версия приложения не изменены.
 - Добавлено: точный нативный предпросмотр и редактируемый PSD/PSB для Difference и Exclusion на обеих границах двух независимых корневых изолированных encoded-sRGB16 групп; прежние ограничения и Normal растры сохранены.
@@ -52,20 +76,28 @@
 
 ## 1.51.0 — предыдущая версия: Darken и Lighten в двух независимых RGB16-группах (2026-12-06)
 
+**Причина и результат:** Режимы Darken и Lighten используют точный расчёт 16-битных данных в поддерживаемых группах, сохраняя маски и порядок слоёв.
+
 - Добавлено: точный нативный предпросмотр и редактируемый PSD/PSB для Darken и Lighten на обеих границах двух независимых корневых изолированных encoded-sRGB16 групп. Сохранены Normal растры, порядок, straight alpha, opacity, маски и прежние ограничения.
 - Проверки: 24 новых упорядоченных сочетания режимов на восьми синтетических наборах; независимый математический оракул, точные 16-битные слова и реальный Chromium file://. Внешний Adobe-authored oracle не подтверждён.
 
 ## 1.50.0 — предыдущая версия: Overlay и Hard Light в двух независимых RGB16-группах (2026-12-05)
+
+**Причина и результат:** Добавлены Overlay и Hard Light в поддерживаемую структуру RGB16; исправления тестового завершения Chromium не изменяют функцию редактора.
 
 - 2026-12-06 — Исправлено: browser smoke подтверждает выход собственного процесса Chromium после SIGTERM/SIGKILL, сохраняет временный профиль при неподтверждённом завершении и не теряет первичную ошибку при сбое cleanup. Добавлены регрессионные тесты; production/runtime и версия приложения не изменены.
 - Добавлено: точный нативный предпросмотр и редактируемый PSD/PSB для Overlay и Hard Light на границах двух независимых корневых изолированных encoded-sRGB16 групп. Сохраняются Normal растры, порядок корневых слоёв, alpha, opacity, маски и прежние ограничения. Adobe-authored oracle не подтверждён.
 
 ## 1.49.0 — предыдущая версия: две независимые изолированные RGB16-группы (2026-12-05)
 
+**Причина и результат:** Поддержаны две независимые изолированные группы Normal, Multiply и Screen с редактируемым PSD/PSB; проверяется порядок слоёв и идентификаторы.
+
 - Добавлено: точный нативный предпросмотр и экспорт PSD/PSB для двух независимых изолированных encoded-sRGB16 групп Normal, Multiply и Screen с Normal растровыми слоями. Учитываются корневые слои между группами, opacity, straight alpha и растровые маски; сохраняются исходные слова и редактируемая структура.
 - Изменено: общий ограниченный планировщик непрерывных поддеревьев проверяет уникальность ID и родительские связи до композиции; порядок определяется слоями, а не порядком объявлений групп. Прежняя вложенная топология, лимиты и явные отказы сохраняются.
 
 ## 1.48.0 — предыдущая версия: нативные режимы растровых слоёв во вложенных RGB16-группах (2026-12-05)
+
+**Причина и результат:** Внутри вложенных групп поддержаны все 16 заявленных режимов растровых слоёв. Исходные 16-битные слова и редактируемая структура сохраняются.
 
 - Добавлено: все 16 поддерживаемых режимов смешивания растровых слоёв внутри двух вложенных изолированных encoded-sRGB16 групп при нативном экспорте PSD/PSB. Сохраняются редактируемая структура, исходные 16-битные слова, opacity, straight alpha и растровые маски.
 - Исправлено: ограниченный экранный предпросмотр использует общий нативный композитор также при ненормальном режиме дочернего растрового слоя. Корневые растровые слои вне групп остаются Normal; прежние ограничения геометрии, ресурсов, профилей и неподдерживаемых сочетаний сохранены.
@@ -419,6 +451,8 @@
 - **Проверка:** новые RED→GREEN Node negative/positive/II-MM TIFF strip+tile/precision tests; реальный Chromium `file://` FileInput 2+2 JPEG CFA, PNG-layer RGBA vs Node decode, неизменный compressed RAW в `.zpe`, reopen, exposure/History Undo/Redo и прежний PNG/PSD/PSB rendered-raster regression PASS. Точный итог Windows check/CI см. [журнал](task/002-raw-dng-jpeg-partial-scans.md).
 
 ## 1.47.0 — предыдущая локальная версия (2026-11-20)
+
+**Причина и результат:** Эта запись относится к локальному формальному этапу RAW/DNG, а не к опубликованной и полностью принятой поддержке камерных файлов; статусы проверок указаны в оригинальной записи.
 
 > Stage 9 / CAP-RAW-DNG-JPEG-MULTISCAN. Новый форматный срез **только локальный**, цепочка #397/#398 по-прежнему OPEN; проверки Linux CI exact PR-head и merged-main этой версии NOT RUN. Полная camera-authored DNG/LibRaw pixel parity BLOCKED.
 
@@ -1054,6 +1088,8 @@
 
 ## 1.46.0 — предыдущая версия (2026-10-11)
 
+**Причина и результат:** Добавлены проверки памяти Chromium для оценки ресурсоёмких сценариев. Измерение конкретного процесса не означает гарантию потребления памяти на всех документах.
+
 ### 2026-10-11 — Диагностика памяти Chromium RSS в тестовом сценарии
 
 - Добавлено: информационные Linux `/proc/PID/status` VmRSS и VmHWM для CDP-списка процессов при реальном `file://` Content-Aware Fill/Undo/Redo; метрики отделены от renderer JS heap и CDP privateMemory.
@@ -1267,6 +1303,8 @@
 
 ## 1.45.0 — закрыта 2026-10-10
 
+**Причина и результат:** Контентная заливка Content-Aware Fill для 16-битных слоёв проверялась сквозным сценарием в Chromium.
+
 ### 2026-10-10 — Сквозная проверка 16-bit tiled Content-Aware Fill в Chromium
 
 - Добавлена browser-регрессия реальной пользовательской команды для импортированного `.zpe`: marquee → меню Edit → native 16-bit tiled Worker → history → undo/redo. Проверяется реальный Worker dispatch и отсутствие повторной history-публикации.
@@ -1374,6 +1412,8 @@
 
 ## 1.44.0 — 2026-10-10
 
+**Причина и результат:** Локальная контентная заливка распространяется на высокобитные слои, хранящиеся по плиткам. Точные ограничения приведены в записи.
+
 ### 2026-10-10 — Локальная tiled Content-Aware Fill для high-depth слоёв
 
 - Добавлено: выделение на tiled v2 RGB/CMYK native source обрабатывается в единой bounded ROI с 24 px donor halo, без полной материализации high-depth PixelBuffer; рабочая область может пересекать границы tiles.
@@ -1463,6 +1503,8 @@
 - Ограничения проверки: контролируемые ошибки IndexedDB воспроизводились через storage-port; настоящий transient отказ браузерной IndexedDB/квоты под `file://` отдельно не моделировался.
 
 ## 1.43.0 — 2026-10-08
+
+**Причина и результат:** Проверялся отказ автоматического восстановления после сохранения Smart Object; цель — не восстановить неверное состояние документа.
 
 ### 2026-10-08 — Проверен отказ автовосстановления после Save Smart Object
 
@@ -2660,7 +2702,7 @@
 
 ### 2026-09-25 — High-depth Raster Source Stage 12a
 
-- Added: canonical serializable PixelBuffer source (`zpe-pixel-buffer-source-v1`) с little-endian 8/16/32-bit sample encoding и безопасным deserialize round-trip.
+- Добавлено: canonical serializable PixelBuffer source (`zpe-pixel-buffer-source-v1`) с little-endian 8/16/32-bit sample encoding и безопасным deserialize round-trip.
 - `.zpe`: raster layer получил optional `highDepthSource`; sanitizer проверяет geometry/channels/depth/raw byte count/base64 shape без дорогостоящего decode.
 - PSD/PSB import: RGB 16/32-bit layer/composite source сохраняется вместе с 8-bit Canvas preview в пределах общего raw-budget 48 МБ; превышение бюджета даёт явный warning и не раздувает проект бесконтрольно.
 - Correctness: destructive Canvas publication (paint/fill/erase/retouch/clear/cut) сбрасывает `highDepthSource`, поэтому проект не заявляет старую precision после изменения preview.
@@ -2672,7 +2714,7 @@
 
 ### 2026-09-25 — Linked Smart Objects Stage 11c
 
-- Added: `smart-object.linkedSourceId` и bounded source-ID helpers; `.zpe` sanitizer сохраняет связь обратно совместимо без повышения версии формата проекта.
+- Добавлено: `smart-object.linkedSourceId` и bounded source-ID helpers; `.zpe` sanitizer сохраняет связь обратно совместимо без повышения версии формата проекта.
 - UX: «Создать связанную копию смарт-объекта» связывает исходный слой и новую копию; «Разорвать связь» оставляет выбранному экземпляру текущее embedded contents как независимый источник.
 - Content tabs: экземпляры одной linked-группы переиспользуют одну вкладку содержимого вместо параллельных расходящихся редакторов.
 - Save semantics: `Ctrl+S` во вкладке linked contents обновляет embedded document, preview и размеры у всех экземпляров источника одной history entry; instance-level transforms, masks, Smart Filters и blending не перезаписываются.
@@ -2684,7 +2726,7 @@
 
 ### 2026-09-25 — Smart Filter Masks Stage 11b
 
-- Added: отдельная `smartFilterMask` у smart-object, независимая от обычной raster/vector mask слоя.
+- Добавлено: отдельная `smartFilterMask` у smart-object, независимая от обычной raster/vector mask слоя.
 - UI: маску стека можно создать как «показать всё» или из выделения, включить/отключить, инвертировать, удалить, менять плотность 0–100% и растушёвку до 250 px.
 - Rendering: Smart Filter result смешивается с исходным preview по effective alpha маски; density ослабляет маску к белому, invert переворачивает влияние фильтров, feather применяется перед composite.
 - Cache correctness: mask payload и параметры входят в Smart Filter signature, поэтому смена маски, density/feather/invert не оставляет stale result.
@@ -2693,7 +2735,7 @@
 
 ### 2026-09-25 — Smart Filters Stage 11a
 
-- Added: native ZPE Smart Filter stack для `smart-object`, максимум 24 entry с собственными name/enabled/filter payload.
+- Добавлено: native ZPE Smart Filter stack для `smart-object`, максимум 24 entry с собственными name/enabled/filter payload.
 - UI: Properties показывает ordered stack; доступны add/edit с live preview, enable/disable, move up/down, delete и clear-all.
 - Semantics: список отображается top-first, а renderer применяет enabled Smart Filters снизу вверх; outer layer filters остаются отдельным совместимым этапом.
 - Rendering: каждый Smart Filter использует существующие advanced color corrections через Pixel Worker и basic Canvas filter pass, не изменяя embedded source document.
@@ -2703,11 +2745,11 @@
 
 ### 2026-09-25 — Paths Panel Stage 10f
 
-- Added: отдельная collapsible-панель «Контуры» со списком `document.paths` и Photoshop resource ID/числом subpaths/узлов.
-- Added: сохранить текущую vector mask, shape path или selection как saved path без растрирования.
-- Added: rename, duplicate, delete и контекстное меню saved paths; выбранный path хранится отдельно для каждой вкладки документа.
-- Added: «Перо» напрямую редактирует saved path anchors/handles в document coordinates; pointer cancel/history используют существующий path-control pipeline.
-- Added: выбранный saved path можно применить как native ZPE vector mask обычного слоя через document→layer-local transform.
+- Добавлено: отдельная collapsible-панель «Контуры» со списком `document.paths` и Photoshop resource ID/числом subpaths/узлов.
+- Добавлено: сохранить текущую vector mask, shape path или selection как saved path без растрирования.
+- Добавлено: rename, duplicate, delete и контекстное меню saved paths; выбранный path хранится отдельно для каждой вкладки документа.
+- Добавлено: «Перо» напрямую редактирует saved path anchors/handles в document coordinates; pointer cancel/history используют существующий path-control pipeline.
+- Добавлено: выбранный saved path можно применить как native ZPE vector mask обычного слоя через document→layer-local transform.
 - UX: Paths panel участвует в общей persistent collapse-модели, поддерживает ArrowUp/ArrowDown и доступные SVG-иконки.
 - Safety: максимум 998 saved paths и диапазон resource IDs 2000..2997; adjustment-layer path→mask пока явно отключён до отдельного coordinate-contract этапа.
 - Regression: новый paths-panel test покрывает DOM, management actions, non-raster save/apply wiring, direct edit и per-tab selection state.
@@ -2724,7 +2766,7 @@
 
 ### 2026-09-25 — Vector Mask Direct Edit Stage 10c
 
-- Added: «Редактировать векторную маску пером» в Layer/context menus.
+- Добавлено: «Редактировать векторную маску пером» в Layer/context menus.
 - Pen: vector-mask subpaths показывают пунктирный контур, anchors и Bézier handles в document coordinates.
 - Direct edit: anchor/handle drag использует существующие Shift/Alt semantics и сохраняет `pathSource + subpathIndex`, поэтому изменения не попадают в shape path по ошибке.
 - Reliability: pointer cancel восстанавливает исходный vector-mask node; выход из Pen очищает mask-edit mode; клик по пустому месту в mask-edit mode не создаёт новый shape-layer.
@@ -2733,9 +2775,9 @@
 
 ### 2026-09-25 — Vector Masks Stage 10a + Path Operations Stage 10b
 
-- Added: first-class `vectorMask` в layer schema и `.zpe`, с enable/invert и bounded списком cubic Bézier subpaths.
-- Added: создать/заменить vector mask из текущего выделения; прямоугольник сохраняется как 4 anchors, ellipse — как 4 cubic Bézier segments.
-- Added: boolean contour operations для существующей vector mask: Add, Subtract, Intersect, Exclude.
+- Добавлено: first-class `vectorMask` в layer schema и `.zpe`, с enable/invert и bounded списком cubic Bézier subpaths.
+- Добавлено: создать/заменить vector mask из текущего выделения; прямоугольник сохраняется как 4 anchors, ellipse — как 4 cubic Bézier segments.
+- Добавлено: boolean contour operations для существующей vector mask: Add, Subtract, Intersect, Exclude.
 - Render: vector-mask subpaths композитятся локально через `source-over`, `destination-out`, `destination-in`, `xor`, после чего пересекаются с raster layer mask в одном isolated pipeline.
 - UI: Layer/context menus получили Replace/Add/Subtract/Intersect/Exclude, invert, enable/disable и remove; Properties показывает raster/vector mask state.
 - Safety: sanitizer ограничивает 128 subpaths × 2000 nodes, отбрасывает контуры короче 3 точек и нормализует неизвестные операции.
@@ -2744,14 +2786,14 @@
 
 ### 2026-09-25 — Select & Mask View Modes Stage 9d
 
-- Added: четыре preview mode — «Чёрно-белая маска», «Наложение», «На чёрном», «На белом».
+- Добавлено: четыре preview mode — «Чёрно-белая маска», «Наложение», «На чёрном», «На белом».
 - Architecture: preview visualization вынесена в pure `composeMaskPreviewRgba()`; refinement alpha остаётся отдельным source of truth.
 - Safety: `viewMode` не входит в final refinement options и поэтому не может изменить сохраняемую layer mask.
 - Regression: точные pixel expectations для всех четырёх режимов и UI wiring contract.
 
 ### 2026-09-25 — Select & Mask Edge Detection Stage 9c
 
-- Added: «Радиус обнаружения края», «Сила уточнения края» и «Умный радиус» в Select & Mask.
+- Добавлено: «Радиус обнаружения края», «Сила уточнения края» и «Умный радиус» в Select & Mask.
 - Core: новый pure `refineMaskEdgeAware()` строит eroded foreground core + dilated edge band и уточняет band pixels по сходству с уверенными foreground/background RGBA samples.
 - Smart Radius: color-separation confidence автоматически снижает влияние алгоритма на однородных/неопределённых границах.
 - Source pixels: обычные слои анализируются через unmasked local render; adjustment layer использует текущий document composite.
@@ -2761,17 +2803,17 @@
 
 ### 2026-09-25 — Select & Mask Preview Stage 9b
 
-- Added: live black/white mask preview inside «Уточнить выделение → маска…».
+- Добавлено: live black/white mask preview inside «Уточнить выделение → маска…».
 - Non-destructive: preview never mutates layer mask, document, history or recovery state before submit.
 - Performance: selection is rasterized into a bounded reduced-resolution preview buffer (up to ~420×240), not a second full-size document mask.
 - Consistency: preview and final apply share one parameter-normalization helper, including document→layer scale conversion.
 - Responsiveness: rapid input/change events are coalesced with `requestAnimationFrame`; modal cleanup cancels pending frames/listeners.
-- Fixed: history label now correctly distinguishes creation of a new refined mask from replacement of an existing mask.
+- Исправлено: history label now correctly distinguishes creation of a new refined mask from replacement of an existing mask.
 - Docs: clarified that Stage 8a/8b flat-group wording was historical and superseded by native nested groups in Stage 8c.
 
 ### 2026-09-25 — ICC Metadata Round-trip Stage 7g
 
-- Added: `.zpe` document schema сохраняет bounded ICC profile metadata и intentionally-untagged state.
+- Добавлено: `.zpe` document schema сохраняет bounded ICC profile metadata и intentionally-untagged state.
 - IO: binary ICC bytes кодируются в `data:application/vnd.iccprofile;base64,...`; decoder проверяет raw-size ceiling до/после `atob`.
 - PSD/PSB writer: resources 1039 (ICC Profile) и 1041 (ICC Untagged) записываются с корректным Pascal-name/data even padding.
 - Export: сохранённый профиль передаётся обратно в PSD/PSB; UI предупреждает, что это metadata preservation, а не ICC color conversion.
@@ -2780,7 +2822,7 @@
 
 ### 2026-09-25 — ICC Metadata Foundation Stage 7f
 
-- Added: PSD/PSB Image Resources parser для корректно padded `8BIM` resource blocks.
+- Добавлено: PSD/PSB Image Resources parser для корректно padded `8BIM` resource blocks.
 - ICC: resource `0x040F / 1039` читается как raw ICC profile bytes с 4 МБ safety cap; resource `0x0410 / 1041` переносит intentionally-untagged flag.
 - Header summary: declared profile size, ICC version, device class, color space, PCS и `acsp` signature validation.
 - UI: при импорте профилируемого PSD/PSB показывается явное предупреждение, что текущий Canvas preview ещё не делает ICC transform; ZPE не выдаёт unmanaged preview за color-managed результат.
@@ -2788,7 +2830,7 @@
 
 ### 2026-09-25 — Select & Mask Foundation Stage 9a
 
-- Added: «Уточнить выделение → маска…» в меню «Выделение» и «Слой».
+- Добавлено: «Уточнить выделение → маска…» в меню «Выделение» и «Слой».
 - Controls: сглаживание, расширение/сжатие края, растушёвка, контраст края и инверсия.
 - Core: новый pure helper `refineMaskAlpha()` реализует separable morphology/blur pipeline для 8-bit alpha masks и покрыт unit tests.
 - Geometry: параметры в px документа пересчитываются в layer-pixel space для масштабированных слоёв; adjustment layer работает в координатах документа.
@@ -2797,16 +2839,16 @@
 
 ### 2026-09-25 — Group Compositing Stage 8e
 
-- Added: ZPE groups получили `opacity` и `blendMode` с backward-compatible defaults `1` и `pass-through`.
+- Добавлено: ZPE groups получили `opacity` и `blendMode` с backward-compatible defaults `1` и `pass-through`.
 - Render: 100% Pass Through group рендерит children прямо в parent stack; reduced-opacity или non-pass-through group изолируется во временный Canvas и композитится как единое целое.
 - Nested semantics: group render plan сохраняет порядок слоёв/подгрупп по исходному layer stack и рекурсивно применяет group hierarchy.
 - UI: контекстное меню группы открывает «Параметры группы…» с режимом наложения и непрозрачностью.
 - PSD/PSB: folder marker opacity и `lsct` section blend key теперь импортируются в ZPE и возвращаются writer'ом; Pass Through ↔ `pass`, Normal/Multiply/Screen/Overlay/etc. ↔ стандартные PSD blend keys.
-- Added: sanitizer, renderer contract, PSD nested-group round-trip и adapter/UI wiring regressions.
+- Добавлено: sanitizer, renderer contract, PSD nested-group round-trip и adapter/UI wiring regressions.
 
 ### 2026-09-25 — High-depth ZIP Prediction Stage 7e
 
-- Added: PSD/PSB compression=3 (ZIP with prediction) для RGB 16-bit и 32-bit layer/composite channels.
+- Добавлено: PSD/PSB compression=3 (ZIP with prediction) для RGB 16-bit и 32-bit layer/composite channels.
 - 16-bit: predictor восстанавливается на уровне big-endian 16-bit samples с modulo-65536 delta decode.
 - 32-bit: после byte-level delta decode выполняется Photoshop byte-plane unshuffle обратно в big-endian IEEE-754 samples.
 - Safety: ZIP inflate теперь читается chunk-wise с жёстким expected-output ceiling; oversized decompression отклоняется как `PSD_ZIP_LIMIT` до сборки полного результата.
@@ -2814,308 +2856,308 @@
 
 ### 2026-09-25 — Nested Groups UX Stage 8d
 
-- Added: group rows в панели слоёв стали draggable — группу можно вложить в другую группу.
-- Added: drop группы на свободную область панели поднимает её обратно на верхний уровень.
-- Added: контекстное меню группы содержит «Создать подгруппу».
+- Добавлено: group rows в панели слоёв стали draggable — группу можно вложить в другую группу.
+- Добавлено: drop группы на свободную область панели поднимает её обратно на верхний уровень.
+- Добавлено: контекстное меню группы содержит «Создать подгруппу».
 - Safety: UI использует `moveLayerGroupIntoGroup()`, поэтому self/descendant cycles и ancestor locks нельзя обойти drag-and-drop.
-- Fixed: блокировка слоя в context menu теперь учитывает всю цепочку родительских групп, а не только непосредственную папку.
-- Added: regression contracts для group drag nesting/root extraction/subgroup action.
+- Исправлено: блокировка слоя в context menu теперь учитывает всю цепочку родительских групп, а не только непосредственную папку.
+- Добавлено: regression contracts для group drag nesting/root extraction/subgroup action.
 
 ### 2026-09-25 — Native Nested Groups Stage 8c
 
-- Added: ZPE group schema получила optional `parentGroupId`; старые проекты без поля остаются совместимыми.
+- Добавлено: ZPE group schema получила optional `parentGroupId`; старые проекты без поля остаются совместимыми.
 - Inheritance: layer/group visibility и locking теперь учитывают всю ancestor chain, а не только непосредственную группу.
 - Safety: sanitizer обнуляет orphan/self/cyclic parent links; попытка программно вложить группу в собственного потомка отклоняется.
 - UX: панель слоёв рендерит настоящую group hierarchy с отступами и recursive collapse; ancestor hidden/locked state отображается на дочерних строках.
 - Removal: удаление группы сохраняет содержимое — прямые слои и подгруппы поднимаются к её родителю.
 - PSD/PSB: import сохраняет adapter `parentKey` как ZPE hierarchy, writer формирует nested `lsct` records по lineage transitions и сохраняет имена групп без `Parent / Child` flatten.
-- Added: nested state/sanitizer tests и PSD nested group writer → reader round-trip regression.
+- Добавлено: nested state/sanitizer tests и PSD nested group writer → reader round-trip regression.
 
 ### 2026-09-25 — PSD/PSB Group Export Stage 8b
 
-- Added: плоские ZPE groups теперь экспортируются в PSD/PSB как настоящие `lsct` folder + bounding-divider layer records.
+- Добавлено: плоские ZPE groups теперь экспортируются в PSD/PSB как настоящие `lsct` folder + bounding-divider layer records.
 - Preserved: Unicode group names, visibility и open/closed (collapsed) state; child visibility пишется отдельно от folder visibility.
 - Safety: одна группа должна занимать contiguous run слоёв. Если тот же `groupKey` появляется повторно после посторонних слоёв, writer отклоняет экспорт с `PSD_EXPORT_GROUP_SPLIT` вместо ошибочного захвата чужих слоёв.
 - Compatibility: group marker records не создают pixel channels и используют pass-through section blend key; обычный RGB/8-bit layer writer остаётся прежним.
-- Added: PSD group export → import round-trip regression и wiring tests для UI → writer.
+- Добавлено: PSD group export → import round-trip regression и wiring tests для UI → writer.
 
 ### 2026-09-25 — PSD/PSB Group Import Stage 8a
 
-- Added: PSD/PSB `lsct` section-divider records теперь восстанавливают folder boundaries вместо полного flatten при импорте.
+- Добавлено: PSD/PSB `lsct` section-divider records теперь восстанавливают folder boundaries вместо полного flatten при импорте.
 - Mapping: type 1/2 open/closed folders переносят имя, visibility и collapsed-state; type 3 используется как hidden bounding divider, bitmap layers получают стабильный adapter `groupKey`.
 - Nested groups: текущая плоская ZPE group model сохраняет nested context через имя полного пути `Parent / Child`; parent/child group hierarchy пока не заявляется.
 - Guardrails: malformed/unmatched group markers, group opacity и неподдерживаемые group blend modes дают явные warnings вместо тихой подмены семантики.
-- Added: synthetic nested PSD regression fixture и integration-contract test для adapter → ZPE group mapping.
+- Добавлено: synthetic nested PSD regression fixture и integration-contract test для adapter → ZPE group mapping.
 
 ### 2026-09-25 — RGB 32-bit Float PSD/PSB Import Stage 7d
 
-- Added: RGB 32-bit/channel PSD/PSB layer и composite samples читаются big-endian как IEEE-754 float и сохраняются в `Float32Array` PixelBuffer, включая HDR-значения вне диапазона 0..1.
+- Добавлено: RGB 32-bit/channel PSD/PSB layer и composite samples читаются big-endian как IEEE-754 float и сохраняются в `Float32Array` PixelBuffer, включая HDR-значения вне диапазона 0..1.
 - Compression: Raw, PackBits/RLE и ZIP без prediction используют общий bytes-per-sample pipeline для 8/16/32-bit.
 - Guardrail: ZIP prediction для 16/32-bit остаётся отдельным unsupported path `PSD_ZIP_PREDICTION_DEPTH` вместо неподтверждённого декодирования.
 - Preview: текущий Canvas bridge явно остаётся 8-bit display boundary и ограничивает 32-bit preview диапазоном 0..1; HDR tone mapping/exposure и Float32 editing/export пока не заявляются.
 - Masks: Float32 mask samples приводятся к 8-bit alpha только на текущей render boundary.
-- Added: regression tests для 32-bit Raw PSD, RLE PSB, ZIP PSD, точного Float32 payload и clipped RGBA8 preview.
+- Добавлено: regression tests для 32-bit Raw PSD, RLE PSB, ZIP PSD, точного Float32 payload и clipped RGBA8 preview.
 
 ### 2026-09-25 — RGB 16-bit PSD/PSB Import Stage 7c
 
-- Added: RGB 16-bit/channel PSD/PSB layer и composite channels теперь декодируются в precision-preserving `Uint16Array` PixelBuffer.
+- Добавлено: RGB 16-bit/channel PSD/PSB layer и composite channels теперь декодируются в precision-preserving `Uint16Array` PixelBuffer.
 - Compression: поддержаны Raw, PackBits/RLE и ZIP без prediction; RLE считает scanline в байтах с учётом 2 bytes/sample и сохраняет PSB 32-bit row-length contract.
 - Guardrail: 16-bit ZIP prediction пока отклоняется отдельным `PSD_ZIP_PREDICTION_DEPTH`, а 32-bit/HDR и CMYK остаются за capability gate вместо молчаливой потери данных.
 - Masks: 16-bit user-mask samples безопасно приводятся к 8-bit alpha только на текущей Canvas mask boundary.
 - UI contract: при открытии 16-bit PSD/PSB текущий ZPE/Canvas документ получает 8-bit preview и явно предупреждает, что high-depth precision после импорта пока не сохраняется.
-- Added: regression tests для 16-bit Raw PSD, RLE PSB, ZIP PSD, точного Uint16 payload/preview bridge и unsupported-depth/prediction guards.
+- Добавлено: regression tests для 16-bit Raw PSD, RLE PSB, ZIP PSD, точного Uint16 payload/preview bridge и unsupported-depth/prediction guards.
 
 ### 2026-09-25 — PixelBuffer Stage 7b: typed high-depth boundary
 
-- Added: `src/core/pixel-buffer.js` defines a strict typed pixel contract for RGB/CMYK buffers with 8-bit integer, 16-bit integer and 32-bit float samples.
-- Added: RGBA8 uses `Uint8ClampedArray`, 16-bit uses `Uint16Array`, 32-bit/HDR uses `Float32Array`; dimensions, channel counts, alpha semantics and data length are validated.
+- Добавлено: `src/core/pixel-buffer.js` defines a strict typed pixel contract for RGB/CMYK buffers with 8-bit integer, 16-bit integer and 32-bit float samples.
+- Добавлено: RGBA8 uses `Uint8ClampedArray`, 16-bit uses `Uint16Array`, 32-bit/HDR uses `Float32Array`; dimensions, channel counts, alpha semantics and data length are validated.
 - Integration: PSD/PSB RGB/8-bit decoder now exposes `pixelBuffer` and keeps `pixels` as the same underlying array for compatibility; import UI consumes the PixelBuffer preview bridge.
 - Zero-copy: current RGBA8 adapter-to-Canvas path returns the existing `Uint8ClampedArray` without an extra full-frame copy.
 - Guardrail: CMYK PixelBuffer can be carried with profile metadata but RGB preview intentionally fails until a real color-management transform exists; no fake device-CMYK conversion is presented as accurate color.
-- Added: regression tests cover RGBA8 zero-copy, RGB16 preview, RGB32 float preview/clamping, CMYK carry/guardrails and invalid sample/channel layouts.
+- Добавлено: regression tests cover RGBA8 zero-copy, RGB16 preview, RGB32 float preview/clamping, CMYK carry/guardrails and invalid sample/channel layouts.
 - Scope: this is the source-format boundary needed for later 16/32-bit/CMYK work; the ZPE document model and Canvas renderer remain 8-bit at this stage.
 
 ### 2026-09-25 — PSB Stage 7a: RGB/8-bit Large Document Format
 
-- Added: `.psb` import/export как Photoshop Large Document Format version 2 в существующем offline PSD adapter.
+- Добавлено: `.psb` import/export как Photoshop Large Document Format version 2 в существующем offline PSD adapter.
 - Format: Layer and Mask section, Layer Info и per-channel lengths используют PSB 64-bit big-endian length fields; RLE scanline byte counts используют 32-bit fields.
 - Compatibility: Color Mode Data и Image Resources сохраняют стандартные 4-byte length fields; PSD version 1 API/format остаётся без изменений.
-- Added: `encodePsb()` и chunk-friendly `encodePsbBlob()`; UI принимает `.psb` и предлагает отдельный PSB export.
-- Added: независимый synthetic PSB fixture проверяет 64-bit section/channel lengths и 32-bit PackBits row counts без использования production writer; отдельный writer round-trip покрывает Unicode layer name, blend mode и bitmap mask.
+- Добавлено: `encodePsb()` и chunk-friendly `encodePsbBlob()`; UI принимает `.psb` и предлагает отдельный PSB export.
+- Добавлено: независимый synthetic PSB fixture проверяет 64-bit section/channel lengths и 32-bit PackBits row counts без использования production writer; отдельный writer round-trip покрывает Unicode layer name, blend mode и bitmap mask.
 - Guardrails: Stage 7a остаётся RGB/8-bit и сохраняет текущие ZPE limits (48 МП import/export buffer budget, 512 МБ input guard, Canvas limits). CMYK/16/32-bit и истинные >2GB/tiled workflows пока не заявляются.
 - Spec basis: Adobe Photoshop File Formats Specification — PSB version 2, 8-byte Layer/Mask + Layer Info + channel lengths, 4-byte RLE row byte counts.
 
 ### 2026-09-24 — CI reliability: Chromium sandbox on hosted Linux
 
-- Fixed: browser smoke добавляет `--no-sandbox` только для root или Linux GitHub Actions, где hosted runner может запрещать usable Chromium sandbox через user-namespace/AppArmor policy.
+- Исправлено: browser smoke добавляет `--no-sandbox` только для root или Linux GitHub Actions, где hosted runner может запрещать usable Chromium sandbox через user-namespace/AppArmor policy.
 - Root cause: post-merge CI Stage 6c завершал Chrome с `SIGABRT` и `No usable sandbox!` до публикации DevTools endpoint; 198/198 Node regression-тестов и generated bundle при этом были зелёными.
 - Guardrail: флаг относится только к изолированному CI smoke-browser; production/editor code и локальный обычный browser launch не меняются. Добавлен structural regression на scope этого launch policy.
 
 ### 2026-09-24 — Performance Stage 6c: chunked PSD Blob export
 
-- Added: `encodePsdBlob()` создаёт PSD `Blob` напрямую из chunked writer parts, не вызывая финальный `Writer.concat()` в пользовательском browser-export path.
+- Добавлено: `encodePsdBlob()` создаёт PSD `Blob` напрямую из chunked writer parts, не вызывая финальный `Writer.concat()` в пользовательском browser-export path.
 - Compatibility: существующий `encodePsd()` по-прежнему возвращает `Uint8Array` и строится из того же `buildPsdWriter()`, поэтому byte-level API и regression fixtures сохраняются.
-- Changed: `src/main.js` экспортирует PSD через `encodePsdBlob()` и передаёт готовый Blob в `downloadBlob()` без промежуточного contiguous byte buffer.
-- Added: regression сравнивает `encodePsdBlob()` и `encodePsd()` byte-for-byte и повторно декодирует Blob output.
+- Изменено: `src/main.js` экспортирует PSD через `encodePsdBlob()` и передаёт готовый Blob в `downloadBlob()` без промежуточного contiguous byte buffer.
+- Добавлено: regression сравнивает `encodePsdBlob()` и `encodePsd()` byte-for-byte и повторно декодирует Blob output.
 - Scope: browser memory-path стал chunk-friendly, но это ещё не настоящий WritableStream/file-system streaming и не PSB >2 GB.
 
 ### 2026-09-24 — Performance Stage 6b: row-stream PSD writer
 
-- Changed: PSD PackBits/RLE writer больше не создаёт полноразмерные временные channel planes для RGB/alpha/mask/composite; канал строится построчно через bounded row buffer.
-- Changed: RLE row lengths измеряются первым проходом, а encoded row chunks пишутся вторым проходом. CPU PackBits немного увеличивается, зато peak memory не включает дополнительный full-plane buffer на каждый канал.
-- Changed: внутренний `Writer.append()` переносит chunk references без промежуточного `concat()` для layer records/channel data/layer-and-mask/composite sections; итоговый PSD по-прежнему материализуется один раз на выходе API.
-- Added: regression на 260-pixel rows покрывает PackBits literal/repeat boundaries, alpha и bitmap mask round-trip.
-- Added: structural regression фиксирует row-chunk seam и запрещает возврат `rgbaPlane`/`compositePlane` staging.
+- Изменено: PSD PackBits/RLE writer больше не создаёт полноразмерные временные channel planes для RGB/alpha/mask/composite; канал строится построчно через bounded row buffer.
+- Изменено: RLE row lengths измеряются первым проходом, а encoded row chunks пишутся вторым проходом. CPU PackBits немного увеличивается, зато peak memory не включает дополнительный full-plane buffer на каждый канал.
+- Изменено: внутренний `Writer.append()` переносит chunk references без промежуточного `concat()` для layer records/channel data/layer-and-mask/composite sections; итоговый PSD по-прежнему материализуется один раз на выходе API.
+- Добавлено: regression на 260-pixel rows покрывает PackBits literal/repeat boundaries, alpha и bitmap mask round-trip.
+- Добавлено: structural regression фиксирует row-chunk seam и запрещает возврат `rgbaPlane`/`compositePlane` staging.
 - Test maintenance: mask round-trip теперь использует отдельную white-RGB/alpha fixture, а legacy Stage 4 structural guard проверяет актуальные row-stream primitives (`encodeRleRgbaChannel`, `measureRleRgbaRows`, `appendRleRgbaRows`).
 - Scope: публичный `encodePsd()` и RGB/8-bit PSD semantics не меняются; настоящий file streaming, PSB lengths и tiled document storage остаются следующими этапами.
 
 ### 2026-09-24 — CI reliability: browser startup budget
 
-- Fixed: `file://` browser smoke теперь даёт Chrome/Chromium до 20 секунд на публикацию DevTools endpoint вместо 10 секунд.
+- Исправлено: `file://` browser smoke теперь даёт Chrome/Chromium до 20 секунд на публикацию DevTools endpoint вместо 10 секунд.
 - Root cause: hosted runner дважды показал startup timeout до загрузки приложения, а повторный run того же SHA проходил без изменений кода; Node regression suite и bundle-check во всех случаях были зелёными.
 - Guardrail: timeout остаётся bounded; runtime/DOM/Blob Worker assertions не ослаблены и по-прежнему падают отдельно после успешного запуска браузера.
 
 ### 2026-09-24 — Performance Stage 6a: bounded pixel worker
 
-- Added: крупные advanced color corrections (от 512×512 px) выполняются в одном bounded Blob Worker; RGBA buffer передаётся transferable без дополнительного полного clone перед обработкой.
+- Добавлено: крупные advanced color corrections (от 512×512 px) выполняются в одном bounded Blob Worker; RGBA buffer передаётся transferable без дополнительного полного clone перед обработкой.
 - Reliability: максимум две pending pixel-задачи, timeout 45 секунд, worker reset на runtime/message error и синхронный fallback при недоступном Worker/перегрузке.
 - Reliability: если transferred buffer уже detached при worker failure, renderer повторно читает исходные Canvas pixels и применяет тот же sync algorithm вместо потери изображения.
-- Fixed: adjusted-color cache для smart-object теперь ключуется по `previewDataUrl`, поэтому обновление содержимого не может оставить stale color-corrected preview.
-- Added: regression-тест сравнивает worker algorithm с sync RGBA output; render contract проверяет async path и smart-object cache source token.
+- Исправлено: adjusted-color cache для smart-object теперь ключуется по `previewDataUrl`, поэтому обновление содержимого не может оставить stale color-corrected preview.
+- Добавлено: regression-тест сравнивает worker algorithm с sync RGBA output; render contract проверяет async path и smart-object cache source token.
 - Browser proof: `file://` smoke отдельно проверяет, что Blob Worker реально стартует из локально открытого редактора.
 - Scope: это responsiveness foundation; tiled raster storage, PSB streaming и 16/32-bit buffers остаются следующими отдельными этапами.
 
 ### 2026-09-24 — Smart Objects Stage 5a: embedded source + linked content tabs
 
-- Added: новый слой `smart-object` хранит `embeddedDocument` как source of truth и `previewDataUrl` как render-cache; схема добавлена обратно совместимо в текущий `.zpe` v1.
-- Added: raster/text/shape слой можно преобразовать в smart-object без растрирования исходной семантики внутри embedded document; внешний opacity/blend/group остаются на smart-object layer.
-- Added: двойной клик по миниатюре, Properties и Layer menu открывают содержимое smart-object в отдельной связанной document tab.
-- Added: `Ctrl+S` внутри content-tab обновляет embedded document и PNG preview родительского слоя, создавая ровно одну запись history в родительской session.
+- Добавлено: новый слой `smart-object` хранит `embeddedDocument` как source of truth и `previewDataUrl` как render-cache; схема добавлена обратно совместимо в текущий `.zpe` v1.
+- Добавлено: raster/text/shape слой можно преобразовать в smart-object без растрирования исходной семантики внутри embedded document; внешний opacity/blend/group остаются на smart-object layer.
+- Добавлено: двойной клик по миниатюре, Properties и Layer menu открывают содержимое smart-object в отдельной связанной document tab.
+- Добавлено: `Ctrl+S` внутри content-tab обновляет embedded document и PNG preview родительского слоя, создавая ровно одну запись history в родительской session.
 - Reliability: parent tab нельзя закрыть, пока открыты связанные content-tabs; заблокированный smart-object нельзя редактировать или обновлять через дочернюю вкладку.
 - Reliability: UI и project sanitizer ограничивают рекурсивную вложенность smart-object тремя уровнями; внешние проекты глубже лимита сохраняют preview, но отбрасывают более глубокий embedded source.
-- Added: regression-тесты schema/sanitizer, preview-render и session-link save contract.
+- Добавлено: regression-тесты schema/sanitizer, preview-render и session-link save contract.
 - Test maintenance: brush-preview regression теперь проверяет поведенческий raster-override contract после появления smart-object preview path, а save-boundary VM harness учитывает `currentSession()` без ослабления блокировки сохранения во время raster edit.
 - Known limitation: Stage 5a поддерживает embedded ZPE smart objects; linked external sources, smart filters/warp и native PSD smart-object round-trip ещё не реализованы.
-- Verification: выполняется через PR CI, generated bundle consistency и реальный `file://` browser smoke перед merge.
+- Проверка: выполняется через PR CI, generated bundle consistency и реальный `file://` browser smoke перед merge.
 
 
 ### 2026-09-24 — PSD pipeline Stage 4: layered RGB/8-bit export
 
-- Added: dependency-free PSD writer в `src/adapters/psd.js` записывает RGB/8-bit PSD version 1 с PackBits/RLE channel data.
-- Added: экспортируются отдельные layer records с Unicode `luni` names, opacity, visibility, поддерживаемыми blend modes и merged transparency.
-- Added: ZPE bitmap layer masks экспортируются как Photoshop user mask channel `-2`, включая disabled-state.
-- Added: writer следует Photoshop 5+ layer flags, 4-byte layer-info/`luni` alignment и merged-image white-matte convention для полупрозрачного composite preview.
-- Changed: text/shape layers, transforms, filters и styles сохраняются как raster preview соответствующего PSD layer, при этом PSD opacity/blend остаются отдельными свойствами слоя.
-- Changed: если документ содержит видимый ZPE adjustment layer, исходные export layers остаются в PSD скрытыми, а сверху создаётся видимый `ZPE Composite Preview (adjustments baked)`; так визуальный результат не теряется до появления native adjustment mapping.
+- Добавлено: dependency-free PSD writer в `src/adapters/psd.js` записывает RGB/8-bit PSD version 1 с PackBits/RLE channel data.
+- Добавлено: экспортируются отдельные layer records с Unicode `luni` names, opacity, visibility, поддерживаемыми blend modes и merged transparency.
+- Добавлено: ZPE bitmap layer masks экспортируются как Photoshop user mask channel `-2`, включая disabled-state.
+- Добавлено: writer следует Photoshop 5+ layer flags, 4-byte layer-info/`luni` alignment и merged-image white-matte convention для полупрозрачного composite preview.
+- Изменено: text/shape layers, transforms, filters и styles сохраняются как raster preview соответствующего PSD layer, при этом PSD opacity/blend остаются отдельными свойствами слоя.
+- Изменено: если документ содержит видимый ZPE adjustment layer, исходные export layers остаются в PSD скрытыми, а сверху создаётся видимый `ZPE Composite Preview (adjustments baked)`; так визуальный результат не теряется до появления native adjustment mapping.
 - Reliability: PSD export ограничен суммарно 48 МП временных RGBA-буферов; writer отклоняет malformed RGBA/mask buffers и файлы за пределами PSD-size guard.
-- Added: round-trip regression `encodePsd → decodePsd` проверяет RGB pixels, Unicode name, opacity, multiply, hidden state и user mask.
+- Добавлено: round-trip regression `encodePsd → decodePsd` проверяет RGB pixels, Unicode name, opacity, multiply, hidden state и user mask.
 - Compatibility review: layer flags, `luni` alignment, mask layout и merged-image RLE дополнительно сверены с реализацией writer в `ag-psd`.
-- Verification: выполняется через PR CI, generated bundle consistency и реальный `file://` browser smoke перед merge.
+- Проверка: выполняется через PR CI, generated bundle consistency и реальный `file://` browser smoke перед merge.
 
 
 ### 2026-09-24 — PSD pipeline Stage 3: layered RGB/8-bit import
 
-- Added: отдельный `src/adapters/psd.js` реализует dependency-free PSD binary adapter с жёсткими capability guards и memory/length checks.
-- Added: импорт RGB/8-bit PSD version 1 с Raw, PackBits/RLE, ZIP и ZIP-with-prediction channel compression.
-- Added: PSD bitmap layers превращаются в редактируемые ZPE raster layers с bounds, visibility, opacity и поддерживаемыми blend modes.
-- Added: bitmap user layer mask (channel `-2`) переносится в ZPE layer mask; Unicode layer names читаются из `luni`.
-- Added: если layered bitmap-preview отсутствует, adapter использует composite image как fallback.
+- Добавлено: отдельный `src/adapters/psd.js` реализует dependency-free PSD binary adapter с жёсткими capability guards и memory/length checks.
+- Добавлено: импорт RGB/8-bit PSD version 1 с Raw, PackBits/RLE, ZIP и ZIP-with-prediction channel compression.
+- Добавлено: PSD bitmap layers превращаются в редактируемые ZPE raster layers с bounds, visibility, opacity и поддерживаемыми blend modes.
+- Добавлено: bitmap user layer mask (channel `-2`) переносится в ZPE layer mask; Unicode layer names читаются из `luni`.
+- Добавлено: если layered bitmap-preview отсутствует, adapter использует composite image как fallback.
 - Reliability: PSB, CMYK/Lab/Indexed и 16/32-bit на этом этапе отклоняются явной ошибкой вместо скрытого преобразования с потерей данных; PSD больше 512 МБ блокируется до tiled pipeline.
 - Reliability: документ заменяется только после полного decode + PNG preparation и проверки, что активная вкладка/история не изменились во время async-импорта.
 - Known limitation: PSD groups пока flatten в список; Photoshop text/vector/smart-object semantics импортируются только если в PSD присутствует raster preview.
-- Added: regression-тесты синтетического layered PSD, capability guards и file detection.
+- Добавлено: regression-тесты синтетического layered PSD, capability guards и file detection.
 
 
 ### 2026-09-24 — Bézier pipeline Stage 2b: direct-edit anchors и handles
 
-- Added: выбранный path-слой в инструменте «Перо» показывает editable anchors и control handles в document coordinates с учётом transform слоя.
-- Added: drag anchor перемещает узел вместе с его handles; drag handle редактирует кривую, сохраняя smooth-симметрию.
-- Added: `Alt+drag` handle переводит узел в corner и разрывает симметрию; `Shift+drag` anchor создаёт smooth handles даже у старого straight/corner узла; `Alt+click` anchor удаляет handles.
-- Added: hit-testing приоритетно выбирает handles, затем anchors; курсор отражает доступность direct-edit.
+- Добавлено: выбранный path-слой в инструменте «Перо» показывает editable anchors и control handles в document coordinates с учётом transform слоя.
+- Добавлено: drag anchor перемещает узел вместе с его handles; drag handle редактирует кривую, сохраняя smooth-симметрию.
+- Добавлено: `Alt+drag` handle переводит узел в corner и разрывает симметрию; `Shift+drag` anchor создаёт smooth handles даже у старого straight/corner узла; `Alt+click` anchor удаляет handles.
+- Добавлено: hit-testing приоритетно выбирает handles, затем anchors; курсор отражает доступность direct-edit.
 - Reliability: Escape и pointer cancel восстанавливают исходный node snapshot; история получает один commit только после завершённого изменения.
-- Verification: выполняется через PR CI, generated bundle consistency и реальный `file://` browser smoke перед merge.
+- Проверка: выполняется через PR CI, generated bundle consistency и реальный `file://` browser smoke перед merge.
 
 
 ### 2026-09-24 — Bézier pipeline Stage 2a: cubic-контуры и ручки
 
-- Added: `pathPoints` поддерживает `handleIn`, `handleOut` и тип узла `corner/smooth`; старые точки `{x,y}` автоматически остаются прямолинейными corner-узлами.
-- Added: renderer строит смешанные straight/cubic сегменты через `bezierCurveTo()`, включая корректное замыкание последнего сегмента.
-- Added: инструмент «Перо»: клик создаёт corner point, drag — smooth point с симметричными handles, `Alt+drag` — corner point с независимой исходящей ручкой.
-- Added: live overlay показывает cubic preview, anchors и управляющие ручки; отменённый pointer gesture не оставляет лишний узел.
-- Changed: bounds нового path-слоя учитывают не только anchors, но и control handles, поэтому ручки не оказываются за пределами локальной геометрии слоя.
-- Added: regression-тесты для backward compatibility старых pathPoints и нового cubic render contract.
-- Verification: выполняется через PR CI, generated bundle consistency и browser smoke перед merge в `main`.
+- Добавлено: `pathPoints` поддерживает `handleIn`, `handleOut` и тип узла `corner/smooth`; старые точки `{x,y}` автоматически остаются прямолинейными corner-узлами.
+- Добавлено: renderer строит смешанные straight/cubic сегменты через `bezierCurveTo()`, включая корректное замыкание последнего сегмента.
+- Добавлено: инструмент «Перо»: клик создаёт corner point, drag — smooth point с симметричными handles, `Alt+drag` — corner point с независимой исходящей ручкой.
+- Добавлено: live overlay показывает cubic preview, anchors и управляющие ручки; отменённый pointer gesture не оставляет лишний узел.
+- Изменено: bounds нового path-слоя учитывают не только anchors, но и control handles, поэтому ручки не оказываются за пределами локальной геометрии слоя.
+- Добавлено: regression-тесты для backward compatibility старых pathPoints и нового cubic render contract.
+- Проверка: выполняется через PR CI, generated bundle consistency и browser smoke перед merge в `main`.
 
 
 ### 2026-09-24 — Начат профессиональный imaging pipeline: маски и корректирующие слои
 
-- Added: новый тип слоя `adjustment` применяет неразрушающую цветокоррекцию и Canvas-эффекты ко всему уже собранному нижележащему стеку.
-- Added: базовая модель маски слоя с командами «показать всё» и «из выделения»; маска хранится в `.zpe` и ограничивает результат слоя через alpha-композитинг.
-- Changed: корректирующие слои исключены из геометрических transform-handles, destructive pixel-операций и отдельной растеризации.
-- Changed: новые поля добавлены обратно совместимо без повышения версии проекта; существующие проекты версии 1 продолжают проходить текущий sanitizer.
-- Added: regression-тесты для сохранения adjustment/mask state и контрактов нового render pipeline.
-- Verification: выполняется GitHub Actions после атомарного commit source + generated bundle.
+- Добавлено: новый тип слоя `adjustment` применяет неразрушающую цветокоррекцию и Canvas-эффекты ко всему уже собранному нижележащему стеку.
+- Добавлено: базовая модель маски слоя с командами «показать всё» и «из выделения»; маска хранится в `.zpe` и ограничивает результат слоя через alpha-композитинг.
+- Изменено: корректирующие слои исключены из геометрических transform-handles, destructive pixel-операций и отдельной растеризации.
+- Изменено: новые поля добавлены обратно совместимо без повышения версии проекта; существующие проекты версии 1 продолжают проходить текущий sanitizer.
+- Добавлено: regression-тесты для сохранения adjustment/mask state и контрактов нового render pipeline.
+- Проверка: выполняется GitHub Actions после атомарного commit source + generated bundle.
 
 
 ### 2026-09-24 — Исправлен browser smoke в CI
 
-- Fixed: восстановлен повреждённый хвост `tools/browser-smoke.mjs`, из-за которого CI останавливался с `SyntaxError: Unexpected end of input` до запуска браузера.
-- Changed: `npm run check` теперь отдельно проверяет синтаксис browser-smoke harness до Node regression suite; навигационная ошибка Chromium выводится как отдельная причина.
-- Fixed: teardown временного Chrome-профиля использует bounded retry для `ENOTEMPTY`/занятых файлов после завершения браузера вместо ложного падения уже прошедшего smoke.
-- Verification: hosted Chrome успешно открыл реальный `file://` и прошёл startup/lock DOM assertions; следующий Actions run проверяет исправленный teardown.
+- Исправлено: восстановлен повреждённый хвост `tools/browser-smoke.mjs`, из-за которого CI останавливался с `SyntaxError: Unexpected end of input` до запуска браузера.
+- Изменено: `npm run check` теперь отдельно проверяет синтаксис browser-smoke harness до Node regression suite; навигационная ошибка Chromium выводится как отдельная причина.
+- Исправлено: teardown временного Chrome-профиля использует bounded retry для `ENOTEMPTY`/занятых файлов после завершения браузера вместо ложного падения уже прошедшего smoke.
+- Проверка: hosted Chrome успешно открыл реальный `file://` и прошёл startup/lock DOM assertions; следующий Actions run проверяет исправленный teardown.
 
 ### 2026-09-24 — Добавлен настоящий browser smoke для file:// и lock UI
 
-- Added: `tools/browser-smoke.mjs` запускает установленный Chrome/Chromium без npm-зависимостей, подключается через DevTools Protocol и открывает фактический `index.html` по `file://`.
-- Added: smoke проверяет чистый startup без runtime/console errors, создание растрового слоя, lock/unlock disabled-state, доступность видимости/разблокировки и guards пунктов меню слоя.
-- Changed: CI после Node regression suite и проверки generated bundle выполняет `npm run test:browser`; документация теперь явно разделяет доказанный DOM-contract и остающиеся manual/browser boundaries.
+- Добавлено: `tools/browser-smoke.mjs` запускает установленный Chrome/Chromium без npm-зависимостей, подключается через DevTools Protocol и открывает фактический `index.html` по `file://`.
+- Добавлено: smoke проверяет чистый startup без runtime/console errors, создание растрового слоя, lock/unlock disabled-state, доступность видимости/разблокировки и guards пунктов меню слоя.
+- Изменено: CI после Node regression suite и проверки generated bundle выполняет `npm run test:browser`; документация теперь явно разделяет доказанный DOM-contract и остающиеся manual/browser boundaries.
 
 ### 2026-09-24 — Заблокированные слои явно отключают недоступные действия
 
-- Fixed: режим наложения, непрозрачность, переименование, дублирование, удаление, изменение порядка и сброс эффектов теперь сразу недоступны для заблокированного слоя или слоя в заблокированной группе вместо визуально активного, но молча игнорируемого управления.
-- Changed: пункт разблокировки собственного слоя недоступен, пока блокировка унаследована от группы; показ/скрытие слоя остаётся доступным.
-- Added: regression-проверки фиксируют disabled-state и menu guards поверх существующих state-level тестов блокировки.
+- Исправлено: режим наложения, непрозрачность, переименование, дублирование, удаление, изменение порядка и сброс эффектов теперь сразу недоступны для заблокированного слоя или слоя в заблокированной группе вместо визуально активного, но молча игнорируемого управления.
+- Изменено: пункт разблокировки собственного слоя недоступен, пока блокировка унаследована от группы; показ/скрытие слоя остаётся доступным.
+- Добавлено: regression-проверки фиксируют disabled-state и menu guards поверх существующих state-level тестов блокировки.
 
 ### 2026-09-24 — Подготовлена публикация исходников на GitHub
 
-- Added: воспроизводимый CI для `npm run check` на Node.js 24 с минимальными `contents: read` permissions.
-- Added: `SECURITY.md`, шаблон bug report и `.gitignore` для безопасной публичной разработки.
-- Added: скрипт воспроизводимой генерации офлайн-шрифтов из зафиксированного commit `google/fonts`; готовый runtime по-прежнему хранит шрифты локально и не требует сети.
-- Changed: README теперь описывает онлайн- и локальный запуск и исправляет устаревшее ограничение про инструмент «Перо».
-- Changed: окно «О программе» больше не называет редактор только локальным, потому что приложение также развёрнуто в интернете.
+- Добавлено: воспроизводимый CI для `npm run check` на Node.js 24 с минимальными `contents: read` permissions.
+- Добавлено: `SECURITY.md`, шаблон bug report и `.gitignore` для безопасной публичной разработки.
+- Добавлено: скрипт воспроизводимой генерации офлайн-шрифтов из зафиксированного commit `google/fonts`; готовый runtime по-прежнему хранит шрифты локально и не требует сети.
+- Изменено: README теперь описывает онлайн- и локальный запуск и исправляет устаревшее ограничение про инструмент «Перо».
+- Изменено: окно «О программе» больше не называет редактор только локальным, потому что приложение также развёрнуто в интернете.
 
 ### 2026-09-24T14:37:37+03:00 — Исправлены цвет и числовые поля текста
 
-- Fixed: поле цвета в окне создания и редактирования текста показывает выбранный оттенок всей областью и обновляет его при выборе.
-- Fixed: числовые поля диалогов и свойств приводят ввод к ближайшему допустимому шагу и границам; межстрочный интервал и масштаб допускают сотые доли, включая исходные значения.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 170 тестов без ошибок. Цветовое поле видно на присланном пользователем скриншоте; самостоятельная проверка браузера заблокирована политикой доступа к `file://`.
+- Исправлено: поле цвета в окне создания и редактирования текста показывает выбранный оттенок всей областью и обновляет его при выборе.
+- Исправлено: числовые поля диалогов и свойств приводят ввод к ближайшему допустимому шагу и границам; межстрочный интервал и масштаб допускают сотые доли, включая исходные значения.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 170 тестов без ошибок. Цветовое поле видно на присланном пользователем скриншоте; самостоятельная проверка браузера заблокирована политикой доступа к `file://`.
 
 ### 2026-09-24T14:18:53+03:00 — Предпросмотр слоя в окне параметров наложения
 
-- Added: в каждой секции параметров наложения показывается фрагмент итогового холста вокруг слоя с фоном и другими слоями; он обновляется после изменения настроек и при изменении размеров окна.
-- Changed: окно «Параметры наложения» теперь можно растягивать за нижний правый угол; списки и поля прокручиваются при уменьшении окна.
-- Verification: `npm run check` пересобрал bundle и завершил 168 тестов без ошибок. Живое расположение и изменение размера в браузере не проверены: инструмент не допускает локальный `file://` адрес.
+- Добавлено: в каждой секции параметров наложения показывается фрагмент итогового холста вокруг слоя с фоном и другими слоями; он обновляется после изменения настроек и при изменении размеров окна.
+- Изменено: окно «Параметры наложения» теперь можно растягивать за нижний правый угол; списки и поля прокручиваются при уменьшении окна.
+- Проверка: `npm run check` пересобрал bundle и завершил 168 тестов без ошибок. Живое расположение и изменение размера в браузере не проверены: инструмент не допускает локальный `file://` адрес.
 
 ### 2026-09-24T14:12:52+03:00 — Расширены стили слоя и улучшены окна редактора
 
-- Added: девять сохраняемых стилей слоя с отдельными переключателями и настройками: обводка, тиснение, внутренние тень и свечение, наложение цвета, градиента и узора, внешнее свечение и тень; добавлена непрозрачность заливки.
-- Changed: окно «Параметры наложения» показывает черновик на холсте, отменяет его без изменения истории и записывает применение одним действием Undo/Redo; окно перемещается за заголовок в пределах экрана.
-- Changed: открытые окна больше не затемняют холст и панели под ними; рендер стилей ограничивает временные Canvas 16 МП для больших слоёв.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 167 тестов без ошибок. Живое поведение в браузере не проверено из-за блокировки локального `file://` адреса браузерным инструментом.
+- Добавлено: девять сохраняемых стилей слоя с отдельными переключателями и настройками: обводка, тиснение, внутренние тень и свечение, наложение цвета, градиента и узора, внешнее свечение и тень; добавлена непрозрачность заливки.
+- Изменено: окно «Параметры наложения» показывает черновик на холсте, отменяет его без изменения истории и записывает применение одним действием Undo/Redo; окно перемещается за заголовок в пределах экрана.
+- Изменено: открытые окна больше не затемняют холст и панели под ними; рендер стилей ограничивает временные Canvas 16 МП для больших слоёв.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 167 тестов без ошибок. Живое поведение в браузере не проверено из-за блокировки локального `file://` адреса браузерным инструментом.
 
 ### 2026-09-24T13:58:21+03:00 — Добавлены контекстные меню вкладок, слоёв и холста
 
-- Added: правый клик по вкладке открывает команды перехода, переименования, копирования, создания и закрытия; закрытие вкладки с изменениями сохраняет подтверждение.
-- Added: меню слоя и группы содержит доступные для них действия; на пустой области слоёв можно создать слой или группу, на холсте доступны команды редактирования и масштаба.
-- Added: «Параметры наложения» в меню слоя открывают окно режима и непрозрачности с предпросмотром, отменой и одним действием истории при применении.
-- Verification: `npm run check` пересобрал bundle и завершил 163 теста без ошибок. Живое поведение в браузере не проверено: браузерный инструмент заблокировал локальный `file://` адрес.
+- Добавлено: правый клик по вкладке открывает команды перехода, переименования, копирования, создания и закрытия; закрытие вкладки с изменениями сохраняет подтверждение.
+- Добавлено: меню слоя и группы содержит доступные для них действия; на пустой области слоёв можно создать слой или группу, на холсте доступны команды редактирования и масштаба.
+- Добавлено: «Параметры наложения» в меню слоя открывают окно режима и непрозрачности с предпросмотром, отменой и одним действием истории при применении.
+- Проверка: `npm run check` пересобрал bundle и завершил 163 теста без ошибок. Живое поведение в браузере не проверено: браузерный инструмент заблокировал локальный `file://` адрес.
 
 ### 2026-09-24T13:46:16+03:00 — Настроена сила осветления, затемнения и размытия
 
-- Fixed: перекрывающиеся отпечатки осветлителя и затемнителя больше не усиливают один штрих до белого или чёрного пятна; отдельные ползунки задают силу каждого инструмента.
-- Changed: «Сила размытия» теперь задаёт интенсивность в процентах за штрих, включая слабые значения вроде 2%; повторные отпечатки одного штриха не накапливают эффект. Неиспользуемые цвет и непрозрачность скрыты для этих трёх инструментов.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 160 тестов без ошибок. Пользователь сообщил, что после проверки инструменты работают хорошо; отдельный браузерный тест агента не выполнен из-за блокировки локального `file://` адреса браузерным инструментом.
+- Исправлено: перекрывающиеся отпечатки осветлителя и затемнителя больше не усиливают один штрих до белого или чёрного пятна; отдельные ползунки задают силу каждого инструмента.
+- Изменено: «Сила размытия» теперь задаёт интенсивность в процентах за штрих, включая слабые значения вроде 2%; повторные отпечатки одного штриха не накапливают эффект. Неиспользуемые цвет и непрозрачность скрыты для этих трёх инструментов.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 160 тестов без ошибок. Пользователь сообщил, что после проверки инструменты работают хорошо; отдельный браузерный тест агента не выполнен из-за блокировки локального `file://` адреса браузерным инструментом.
 
 ### 2026-09-24T13:34:16+03:00 — Расширены настройки текста и его предпросмотр
 
-- Added: 12 локальных семейств шрифтов с кириллицей и лицензиями, выбор шрифта при создании и в свойствах, загрузка собственного WOFF/WOFF2/TTF/OTF и запрос списка шрифтов компьютера через браузер.
-- Added: жирность, курсив, выравнивание, межстрочный и межбуквенный интервалы, подчёркивание, зачёркивание и ширина текстового блока; параметры сохраняются в проекте.
-- Changed: диалог текста перемещается за заголовок и меняет размер; предпросмотр показывает фрагмент изображения в месте текста, а изменения временно видны на холсте до применения. «Отмена» убирает черновик, включая случай позднего завершения чтения шрифта.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 156 тестов без ошибок. Живое поведение в браузере не проверено из-за запрета браузерного инструмента на локальный `file://` адрес.
+- Добавлено: 12 локальных семейств шрифтов с кириллицей и лицензиями, выбор шрифта при создании и в свойствах, загрузка собственного WOFF/WOFF2/TTF/OTF и запрос списка шрифтов компьютера через браузер.
+- Добавлено: жирность, курсив, выравнивание, межстрочный и межбуквенный интервалы, подчёркивание, зачёркивание и ширина текстового блока; параметры сохраняются в проекте.
+- Изменено: диалог текста перемещается за заголовок и меняет размер; предпросмотр показывает фрагмент изображения в месте текста, а изменения временно видны на холсте до применения. «Отмена» убирает черновик, включая случай позднего завершения чтения шрифта.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 156 тестов без ошибок. Живое поведение в браузере не проверено из-за запрета браузерного инструмента на локальный `file://` адрес.
 
 ### 2026-09-24T10:52:57+03:00 — Сохранены копии документов и исправлено изменение размера
 
-- Fixed: автовосстановление хранит документы окна вместе и разделяет копии разных окон; чтение старого формата и повреждённых записей не удаляет соседние копии.
-- Fixed: начатое скачивание больше не считается подтверждённым сохранением и не очищает восстановление; «Позже», восстановление и удаление копии не перезаписывают копию другого окна.
-- Fixed: изменение размера изображения проверяет допустимость преобразований до изменения слоёв, отклоняет неодинаковое масштабирование повёрнутого слоя; изменение размера изображения и холста не прерывает незавершённое редактирование и сбрасывает устаревшее выделение.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 150 тестов без ошибок. Живой браузер и реальный IndexedDB не проверены.
+- Исправлено: автовосстановление хранит документы окна вместе и разделяет копии разных окон; чтение старого формата и повреждённых записей не удаляет соседние копии.
+- Исправлено: начатое скачивание больше не считается подтверждённым сохранением и не очищает восстановление; «Позже», восстановление и удаление копии не перезаписывают копию другого окна.
+- Исправлено: изменение размера изображения проверяет допустимость преобразований до изменения слоёв, отклоняет неодинаковое масштабирование повёрнутого слоя; изменение размера изображения и холста не прерывает незавершённое редактирование и сбрасывает устаревшее выделение.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 150 тестов без ошибок. Живой браузер и реальный IndexedDB не проверены.
 
 ### 2026-09-24T10:17:30+03:00 — Асинхронные операции сохраняют исходный документ
 
-- Fixed: позднее завершение импорта изображений, чтения буфера обмена и открытия проекта больше не переносит результат в другую вкладку.
-- Fixed: открытие проекта отменяется, если исходный документ изменился во время чтения файла, включая правки ползунком до записи в историю; создание нового документа не оставляет окно переключения вкладки при очистке автовосстановления.
-- Fixed: растеризация проверяет исходный выбранный слой перед заменой и защищает незавершённую операцию от смены документа.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 139 тестов без ошибок. Живой браузер не проверен.
+- Исправлено: позднее завершение импорта изображений, чтения буфера обмена и открытия проекта больше не переносит результат в другую вкладку.
+- Исправлено: открытие проекта отменяется, если исходный документ изменился во время чтения файла, включая правки ползунком до записи в историю; создание нового документа не оставляет окно переключения вкладки при очистке автовосстановления.
+- Исправлено: растеризация проверяет исходный выбранный слой перед заменой и защищает незавершённую операцию от смены документа.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 139 тестов без ошибок. Живой браузер не проверен.
 
 ### 2026-09-24T09:02:15+03:00 — Сохранение ожидает завершения редактирования
 
-- Fixed: сохранение проекта, экспорт, переход по истории, Undo/Redo, смена вкладки и удаление слоя больше не прерывают незавершённый жест или асинхронную растровую операцию; команда просит повторить её после завершения.
-- Fixed: заливка защищает документ уже во время декодирования слоя, а градиент — до завершения кодирования Canvas.
-- Changed: экспорт использует отдельный снимок документа, поэтому правки после запуска не меняют экспортируемое изображение.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 130 тестов без ошибок. Живой браузер не проверен.
+- Исправлено: сохранение проекта, экспорт, переход по истории, Undo/Redo, смена вкладки и удаление слоя больше не прерывают незавершённый жест или асинхронную растровую операцию; команда просит повторить её после завершения.
+- Исправлено: заливка защищает документ уже во время декодирования слоя, а градиент — до завершения кодирования Canvas.
+- Изменено: экспорт использует отдельный снимок документа, поэтому правки после запуска не меняют экспортируемое изображение.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 130 тестов без ошибок. Живой браузер не проверен.
 
 ### 2026-09-24T08:48:05+03:00 — Исправлены конечные точки жестов и ограничение фигуры
 
-- Fixed: перемещение, изменение размера и поворот слоя учитывают точку отпускания указателя без последнего события движения; щелчок без движения не создаёт лишнее действие истории.
-- Fixed: инструмент «Рука» учитывает конечную точку панорамирования, а фигура остаётся квадратной или круглой, если Shift нажат при отпускании.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 126 тестов без ошибок. Живые жесты в браузере не проверены.
+- Исправлено: перемещение, изменение размера и поворот слоя учитывают точку отпускания указателя без последнего события движения; щелчок без движения не создаёт лишнее действие истории.
+- Исправлено: инструмент «Рука» учитывает конечную точку панорамирования, а фигура остаётся квадратной или круглой, если Shift нажат при отпускании.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 126 тестов без ошибок. Живые жесты в браузере не проверены.
 
 ### 2026-09-24T08:29:37+03:00 — Исправлено завершение жестов инструментов
 
-- Fixed: кисть, линия, фигура, кадрирование, градиент и выделение учитывают точку отпускания указателя, даже если перед ним не пришло отдельное событие движения.
-- Fixed: второй указатель больше не двигает и не завершает активный жест первого указателя.
-- Verification: `npm run check` пересобрал bundle, проверил синтаксис и завершил 122 теста без ошибок. Живое взаимодействие в браузере не проверено.
+- Исправлено: кисть, линия, фигура, кадрирование, градиент и выделение учитывают точку отпускания указателя, даже если перед ним не пришло отдельное событие движения.
+- Исправлено: второй указатель больше не двигает и не завершает активный жест первого указателя.
+- Проверка: `npm run check` пересобрал bundle, проверил синтаксис и завершил 122 теста без ошибок. Живое взаимодействие в браузере не проверено.
 
 ### 2026-09-21T21:08:58+03:00 — Улучшено качество существующих инструментов
 
-- Changed: осветлитель и затемнитель теперь плавно меняют RGB существующих пикселей, сохраняют alpha и не рисуют белой или чёрной краской по прозрачному фону.
-- Changed: штамп, лечебная кисть, палец и кисть размытия получили растушёванные края без заметной цепочки круглых отпечатков.
-- Fixed: разрушающие растровые инструменты остаются на выбранном видимом растровом слое и больше не переключаются молча на другой слой под курсором; выбор источника штампа через `Alt+клик` по-прежнему находит растровый слой под точкой.
-- Changed: магнитное лассо прослеживает контрастную границу промежуточными точками между кликами, градиент показывает цветной предпросмотр, а кадрирование — сетку третей.
-- Fixed: подсказка инструмента «Линия» и README теперь описывают фактическое рисование в текущий растровый слой.
-- Verification: `npm run check` пересобрал `src/app.bundle.js`; 119 regression-тестов прошли.
-- Verification: отдельный Chrome через Playwright при прямом `file://` активировал все 22 инструмента и выполнил операции градиента, штампа, лечебной кисти, пальца, осветлителя, затемнителя, размытия, ластика, кисти, пера, магнитного лассо, волшебной палочки, заливки, линии, фигуры, перемещения, выделения, пипетки, текста, руки, масштаба и кадрирования без ошибок страницы или консоли.
+- Изменено: осветлитель и затемнитель теперь плавно меняют RGB существующих пикселей, сохраняют alpha и не рисуют белой или чёрной краской по прозрачному фону.
+- Изменено: штамп, лечебная кисть, палец и кисть размытия получили растушёванные края без заметной цепочки круглых отпечатков.
+- Исправлено: разрушающие растровые инструменты остаются на выбранном видимом растровом слое и больше не переключаются молча на другой слой под курсором; выбор источника штампа через `Alt+клик` по-прежнему находит растровый слой под точкой.
+- Изменено: магнитное лассо прослеживает контрастную границу промежуточными точками между кликами, градиент показывает цветной предпросмотр, а кадрирование — сетку третей.
+- Исправлено: подсказка инструмента «Линия» и README теперь описывают фактическое рисование в текущий растровый слой.
+- Проверка: `npm run check` пересобрал `src/app.bundle.js`; 119 regression-тестов прошли.
+- Проверка: отдельный Chrome через Playwright при прямом `file://` активировал все 22 инструмента и выполнил операции градиента, штампа, лечебной кисти, пальца, осветлителя, затемнителя, размытия, ластика, кисти, пера, магнитного лассо, волшебной палочки, заливки, линии, фигуры, перемещения, выделения, пипетки, текста, руки, масштаба и кадрирования без ошибок страницы или консоли.
 
 ### 2026-09-21T20:33:34+03:00 — Расширены инструменты ретуши и панель инструментов
 
-- Added: рабочие инструменты «Штамп», «Лечебная кисть», «Палец», «Осветлитель», «Затемнитель», «Градиент», «Перо», «Магнитное лассо» и «Волшебная палочка» с горячими клавишами, параметрами и SVG-иконками.
-- Changed: панель инструментов на широком экране показывает две колонки и развёрнутые доступные подсказки; на узком экране сохраняется компактная одна колонка.
-- Added: в окно «О программе» добавлены имя разработчика, почта и безопасная ссылка на Telegram.
-- Fixed: инструмент «Линия» рисует в текущий растровый слой; если слоя ещё нет, создаётся один слой «Линии», который переиспользуется следующими штрихами.
-- Added: выбранный в панели слой постоянно отмечается на холсте контрастной рамкой, угловыми маркерами и подписью с именем; индикатор не попадает в экспорт.
-- Changed: векторные контуры сохраняются в `.zpe`, рендерятся и проходят нормализацию при открытии проекта.
-- Verification: выполнена команда `npm run check`; bundle пересобран, синтаксис проверен, 114 regression-тестов прошли.
-- Verification: живой Chromium smoke не завершён — тестовый браузер закрывается до создания страницы; ручная проверка интерфейса и pointer-сценариев остаётся обязательной.
+- Добавлено: рабочие инструменты «Штамп», «Лечебная кисть», «Палец», «Осветлитель», «Затемнитель», «Градиент», «Перо», «Магнитное лассо» и «Волшебная палочка» с горячими клавишами, параметрами и SVG-иконками.
+- Изменено: панель инструментов на широком экране показывает две колонки и развёрнутые доступные подсказки; на узком экране сохраняется компактная одна колонка.
+- Добавлено: в окно «О программе» добавлены имя разработчика, почта и безопасная ссылка на Telegram.
+- Исправлено: инструмент «Линия» рисует в текущий растровый слой; если слоя ещё нет, создаётся один слой «Линии», который переиспользуется следующими штрихами.
+- Добавлено: выбранный в панели слой постоянно отмечается на холсте контрастной рамкой, угловыми маркерами и подписью с именем; индикатор не попадает в экспорт.
+- Изменено: векторные контуры сохраняются в `.zpe`, рендерятся и проходят нормализацию при открытии проекта.
+- Проверка: выполнена команда `npm run check`; bundle пересобран, синтаксис проверен, 114 regression-тестов прошли.
+- Проверка: живой Chromium smoke не завершён — тестовый браузер закрывается до создания страницы; ручная проверка интерфейса и pointer-сценариев остаётся обязательной.
 
 ## 1.19.1
 - Исправлен `Ctrl+X` в режиме **«Со всех видимых слоёв»**: текстовые и фигурные слои больше не остаются нетронутыми после того, как их изображение попало в буфер обмена.
@@ -3213,6 +3255,8 @@
 
 ## 1.10.0
 
+**Причина и результат:** Автосохранение в IndexedDB помогает восстановить работу после сбоя, но восстановленная копия не заменяет явное сохранение Ctrl+S.
+
 - Добавлено аварийное автосохранение проекта в **IndexedDB**: после изменений снимок сохраняется с debounce, не блокируя каждый pointer event синхронной записью в `localStorage`.
 - При следующем запуске найденная аварийная копия проходит `sanitizeProject()` и предлагается к восстановлению; восстановленный документ остаётся несохранённым до явного `Ctrl+S`.
 - Очистка автокопии при `Ctrl+S`, открытии другого проекта или создании нового документа сериализована после уже начатых фоновых записей, поэтому старая запись не может «вернуться» из race-condition.
@@ -3270,6 +3314,8 @@
 - Набор regression-тестов расширен до 46 сценариев.
 
 ## 1.5.0
+
+**Причина и результат:** Пользователь получил ручку вращения непосредственно на холсте и дополнительные модификаторы трансформации.
 
 - Добавлена ручка вращения выбранного слоя прямо на холсте; `Shift` привязывает угол к шагу 15°.
 - Transform-handles получили `Alt`-масштабирование от центра; `Alt+Shift` одновременно сохраняет центр и пропорции.
@@ -3336,6 +3382,8 @@
 - Добавлены regression-тесты, запрещающие возврат `type=module` в прямой Windows-запуск.
 
 ## 1.1.0
+
+**Причина и результат:** Расширено верхнее меню и управление с клавиатуры — это основа дальнейшего развития интерфейса редактора.
 
 - Исправлено и расширено верхнее меню: Файл, Правка, Слой, Изображение, Вид, Помощь.
 - Добавлено открытие меню и навигация по нему с клавиатуры.

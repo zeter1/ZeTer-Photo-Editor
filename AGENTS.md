@@ -78,3 +78,9 @@
 
 AI object removal and settings ownership: [docs/architecture/AI_OBJECT_REMOVAL.md](docs/architecture/AI_OBJECT_REMOVAL.md). The separate removal tool uses device-only browser LaMa; ordinary native Content-Aware Fill keeps its own contract.
 Brush-guided background removal: [docs/architecture/AI_BACKGROUND_REMOVAL.md](docs/architecture/AI_BACKGROUND_REMOVAL.md). SAM2 treats green/red strokes as foreground/background prompts; never clip to brush bounds. Capture catalog engine before await; keep model caches and settings controls independent of LaMa.
+
+## Обязательный CHANGELOG: пояснения для пользователя
+
+- Единственный журнал — `CHANGELOG.md`. Прочитайте [правила](docs/development/CHANGELOG_GUIDE.md) и [шаблон](docs/development/CHANGELOG_TEMPLATE.md).
+- Каждую принятую значимую правку опишите на русском: причина, результат и польза, детали, совместимость, фактические проверки и ограничения. Технические имена сохраняйте; соблюдайте существующие правила версии.
+- Сверьте с diff; выполните `python tools/check_changelog_contract.py`. Не меняйте README и версию приложения ради редакции истории.
