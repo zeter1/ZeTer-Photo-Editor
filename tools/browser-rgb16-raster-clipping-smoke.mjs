@@ -295,12 +295,14 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
     const eye=row?.querySelector('.layer-group-eye');if(!row||row.classList.contains('group-hidden')||!eye||eye.disabled)return false;
     capture.expectedPhase=null;eye.click();return true;
    }),'hide failed group through actual visibility control without replacing owner');
-   await waitFor('same owner recovers correct red frame and retains clipping metadata',()=>run(words=>{
+   // Separate pixel/topology recovery from the status assertion for precise diagnostics.
+   const recovered=await waitFor('same owner recovers correct red frame and retains clipping metadata',()=>run(words=>{
     const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent==='↳ Recovery deferred group');
     const c=document.querySelector('#editorCanvas');
     return document.querySelector('#documentTitle')?.textContent==='Recovery deferred owner'&&row?.classList.contains('group-hidden')&&
-     !document.querySelector('#statusText')?.textContent.includes('Ошибка рендера')&&JSON.stringify(Array.from(c.getContext('2d').getImageData(0,0,2,2).data))===JSON.stringify(words);
+     c.width===2&&c.height===2&&JSON.stringify(Array.from(c.getContext('2d').getImageData(0,0,2,2).data))===JSON.stringify(words) ? {status:document.querySelector('#statusText')?.textContent} : null;
    },red),16000);
+   assert(recovered.status==='Предпросмотр восстановлен','same-owner successful render must replace only its stale error status; actual='+JSON.stringify(recovered.status));
    console.log('RGB16 current-owner deferred mask error clears scratch, visible and overlay; same-owner visibility recovery PASS');
    return;
   }

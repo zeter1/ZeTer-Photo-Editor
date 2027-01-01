@@ -120,6 +120,7 @@ let renderFrame = 0;
 let renderBusy = false;
 let renderPending = null;
 let publishedRender = null;
+let renderFailureStatus = null;
 const renderBuffer = document.createElement('canvas');
 let dirty = false;
 let documentChangeSerial = 0;
@@ -138,7 +139,11 @@ let hoverPoint = null;
 let smartSnapEnabled = true;
 let smartGuides = { x:null, y:null };
 
-function setStatus(message) { els.status.textContent = message; }
+function setStatus(message) {
+  // An unrelated status publication supersedes any previous render error.
+  renderFailureStatus = null;
+  els.status.textContent = message;
+}
 
 const colorManagementController = createColorManagementController({
   state: { getDocument: () => doc, commit },
@@ -1702,6 +1707,11 @@ async function drainRenderQueue() {
       if (els.overlay.height !== doc.height) els.overlay.height = doc.height;
       drawOverlay();
     }
+    // Recover only the still-visible error owned by the renderer. Preserve
+    // newer command/project statuses and never publish from a stale request.
+    if (isCurrentRender(request) && renderFailureStatus !== null && els.status.textContent === renderFailureStatus) {
+      setStatus('Предпросмотр восстановлен');
+    }
   } catch (error) {
     if (request.version !== renderVersion) return;
     if (!isCurrentRender(request)) return;
@@ -1717,7 +1727,9 @@ async function drainRenderQueue() {
       canvas.width = doc.width;
       canvas.height = doc.height;
     }
-    setStatus(`Ошибка рендера: ${error.message}`);
+    const failureStatus = `Ошибка рендера: ${error.message}`;
+    setStatus(failureStatus);
+    renderFailureStatus = failureStatus;
     // Keep document editing available; preview consumers must not reuse stale pixels.
     try { textEditController.syncPreviewCanvas(); } catch (previewError) { console.error(previewError); }
     try { layerBlendingController.syncPreviewCanvas(); } catch (previewError) { console.error(previewError); }
