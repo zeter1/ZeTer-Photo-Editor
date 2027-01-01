@@ -313,12 +313,13 @@ export function createLayersPanelController({ container, state = {}, actions = {
     const name = documentRef.createElement('button');
     name.type = 'button';
     name.className = 'layer-name layer-group-name';
-    name.textContent = group.name;
+    name.textContent = group.clipping === true ? '↳ ' + group.name : group.name;
     const groupMode = group.blendMode === 'pass-through' ? 'Pass Through' : (group.blendMode || 'source-over');
     name.title =
       group.name + ' · уровень ' + String(depth + 1) +
       ' · ' + String(directMembers.length) + ' прямых слоёв · ' +
       String(Math.round((group.opacity ?? 1) * 100)) + '% · ' + groupMode +
+      (group.clipping === true ? ' · Обтравочная группа' : '') +
       ' · клик: свернуть/развернуть · двойной клик: переименовать';
     name.onclick = event => {
       event.stopPropagation();

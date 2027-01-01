@@ -512,7 +512,10 @@ export function restoreDocument(snapshot) {
   if (!doc || !Array.isArray(doc.layers)) throw new Error('Неподдерживаемый файл проекта');
   validateProjectVersion(doc);
   if (!Array.isArray(doc.groups)) doc.groups = [];
-  for (const group of doc.groups) if (!('parentGroupId' in group)) group.parentGroupId = null;
+  for (const group of doc.groups) {
+    if (!('parentGroupId' in group)) group.parentGroupId = null;
+    group.clipping = group.clipping === true;
+  }
   normalizeGroupParents(doc.groups);
   doc.colorProfile = sanitizeColorProfile(doc.colorProfile);
   doc.proofProfile = sanitizeColorProfile(doc.proofProfile);

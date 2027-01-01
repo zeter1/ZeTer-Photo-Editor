@@ -304,7 +304,10 @@ export function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
 
 // Bounded two-level advanced blends and independent roots use
 // the typed composite. Preserve existing HDR/exposure/filter/paint previews.
-export async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareMask}={}){
+// Shared bounded preflight for property edits and rendering. Validates and
+// decodes native sources before any live property mutation; masks are prepared
+// only by the actual renderer after this preflight.
+export function prepareNativeRgb16GroupPreviewSources(doc,{rasterOverrides=null}={}){
   if(rasterOverrides?.size || doc.colorProfile?.kind==='icc')return null;
   const groups=doc.groups||[];
   const clipping=nativeRgb16ClippingRequested(doc);
@@ -330,6 +333,14 @@ export async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,p
       String(nativePixelBuffer.colorSpace).toLowerCase()!=='srgb')return null;
     planned.push({layer,nativePixelBuffer,bounds:{x:Number(layer.x),y:Number(layer.y),width:nativePixelBuffer.width,height:nativePixelBuffer.height}});
   }
+  return {plan,planned};
+}
+
+export async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareMask}={}){
+  const sources=prepareNativeRgb16GroupPreviewSources(doc,{rasterOverrides});
+  if(!sources)return null;
+  const {plan,planned}=sources;
+  const groups=doc.groups||[];
   const active=item=>item.visible!==false&&Number(item.opacity??1)>0;
   const groupActive=group=>plan.activeGroupIds.has(group.id);
   const mask=async(layer,bounds,visible)=>{

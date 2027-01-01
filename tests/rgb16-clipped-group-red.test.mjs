@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createPixelBuffer, serializePixelBufferSource } from '../src/core/pixel-buffer.js';
 import { createDocument, createLayerGroup, sanitizeProject, snapshotDocument, restoreDocument } from '../src/core/state.js';
 import { HistoryStack } from '../src/core/history.js';
+import { createLayerGroupCommandController } from '../src/layers/command-controller.js';
 import { createPsdExportController } from '../src/document/psd-export-controller.js';
 import { encodePsd, encodePsb, decodePsd } from '../src/formats/psd.js';
 
@@ -180,4 +181,47 @@ test('History restore treats non-boolean legacy group clipping values as false',
     doc.groups[0].clipping = value;
     assert.equal(restoreDocument(snapshotDocument(doc)).groups[0].clipping, false);
   }
+});
+
+test('group properties enable and disable supported same-parent RGB16 clipping without changing source words', () => {
+  const doc = createDocument({width: 2, height: 1, background: 'transparent'});
+  doc.layers = [layer('base', baseWords), layer('child', childWords, 'g')];
+  const group = createLayerGroup({id: 'g', blendMode: 'source-over'});
+  doc.groups = [group];
+  const sources = doc.layers.map(item => item.highDepthSource);
+  const commits = [], modals = [], statuses = [];
+  let pending = false;
+  const controller = createLayerGroupCommandController({
+    state: {getDocument: () => doc},
+    transaction: {commit: label => commits.push(label), blockPendingEdit: () => pending},
+    ui: {showModal: modal => modals.push(modal), setStatus: message => statuses.push(message)},
+  });
+  const enable = {blendMode: 'source-over', opacity: '100', clipping: 'enabled'};
+  assert.equal(controller.editGroupProperties(doc, 'g'), true);
+  assert.equal(modals.at(-1).onSubmit(enable), true);
+  assert.equal(group.clipping, true);
+  assert.equal(commits.length, 1);
+  assert.deepEqual(doc.layers.map(item => item.highDepthSource), sources);
+  assert.equal(controller.editGroupProperties(doc, 'g'), true);
+  assert.equal(modals.at(-1).onSubmit({...enable, blendMode: 'pass-through'}), false);
+  assert.equal(group.blendMode, 'source-over');
+  assert.equal(group.clipping, true);
+  assert.equal(commits.length, 1);
+  assert.ok(statuses.at(-1).includes('RGB16'));
+  assert.equal(controller.editGroupProperties(doc, 'g'), true);
+  const disable = {...enable, clipping: 'disabled'};
+  pending = true;
+  assert.equal(modals.at(-1).onSubmit(disable), false);
+  assert.equal(group.clipping, true);
+  pending = false;
+  assert.equal(modals.at(-1).onSubmit(disable), true);
+  assert.equal(group.clipping, false);
+  assert.equal(commits.length, 2);
+  assert.deepEqual(doc.layers.map(item => item.highDepthSource), sources);
+  assert.equal(controller.editGroupProperties(doc, 'g'), true);
+  const stale = modals.at(-1);
+  doc.groups = [{...group}];
+  stale.onSubmit(enable);
+  assert.equal(doc.groups[0].clipping, false);
+  assert.equal(commits.length, 2);
 });

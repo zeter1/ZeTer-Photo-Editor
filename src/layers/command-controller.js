@@ -1,4 +1,5 @@
 import { clamp } from '../core/geometry.js';
+import { prepareNativeRgb16GroupPreviewSources } from '../core/native-rgb16-isolated.js';
 import {
   createLayerGroup,
   addLayerGroup,
@@ -232,7 +233,7 @@ export function createLayerGroupCommandController({
 
   function commandEditGroupProperties(owner, groupId) {
     const group = exactGroup(owner, groupId);
-    if (!group) return false;
+    if (!group || transaction.blockPendingEdit()) return false;
     if (isGroupLocked(owner, group)) {
       status('Группа или её родитель заблокированы');
       return false;
@@ -258,6 +259,13 @@ export function createLayerGroupCommandController({
           step: 1,
           required: true,
         },
+        {
+          name: 'clipping',
+          label: 'Обтравочная группа (RGB16)',
+          type: 'select',
+          value: group.clipping === true ? 'enabled' : 'disabled',
+          options: [['disabled', 'Отключена'], ['enabled', 'Включена']],
+        },
         ...(group.mask ? [{
           name: 'maskEnabled', label: 'Растровая маска папки', type: 'select',
           value: group.mask.enabled === false ? 'disabled' : 'enabled',
@@ -267,7 +275,8 @@ export function createLayerGroupCommandController({
       submitLabel: 'Применить',
       onSubmit: values => {
         const liveGroup = exactGroup(owner, groupId);
-        if (!liveGroup) return true;
+        if (liveGroup !== group) return true;
+        if (transaction.blockPendingEdit()) return false;
         if (isGroupLocked(owner, liveGroup)) {
           status('Группа или её родитель заблокированы');
           return true;
@@ -282,17 +291,32 @@ export function createLayerGroupCommandController({
           0,
           1,
         );
+        const clipping = values?.clipping === 'enabled' ? true :
+          values?.clipping === 'disabled' ? false : liveGroup.clipping === true;
+        const changedClipping = (liveGroup.clipping === true) !== clipping;
         const maskEnabled = values?.maskEnabled !== 'disabled';
         const changedMask = Boolean(liveGroup.mask) && (liveGroup.mask.enabled !== false) !== maskEnabled;
         if (
-          !changedMask && liveGroup.blendMode === blendMode &&
+          !changedMask && !changedClipping && liveGroup.blendMode === blendMode &&
           Math.abs(Number(liveGroup.opacity ?? 1) - opacity) < 1e-9
         ) {
           return true;
         }
 
+        const candidateGroup = {...liveGroup, blendMode, opacity, clipping,
+          mask: liveGroup.mask ? {...liveGroup.mask, enabled: maskEnabled} : liveGroup.mask};
+        const candidate = {...owner, groups: owner.groups.map(item => item === liveGroup ? candidateGroup : item)};
+        // Disabling an existing clipping flag must remain possible for recovery,
+        // even when other unsupported entries remain. Other edits must not
+        // introduce unsupported native clipped-group preview configurations.
+        if (!(changedClipping && !clipping) && candidate.groups.some(item => item.clipping === true) &&
+            !prepareNativeRgb16GroupPreviewSources(candidate)) {
+          status('Обтравка группы требует поддерживаемых изолированных RGB16-слоёв и базы того же родителя');
+          return false;
+        }
         liveGroup.blendMode = blendMode;
         liveGroup.opacity = opacity;
+        liveGroup.clipping = clipping;
         if (liveGroup.mask) liveGroup.mask.enabled = maskEnabled;
         publish(owner, 'Параметры группы');
         return true;
