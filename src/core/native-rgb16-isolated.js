@@ -122,7 +122,7 @@ export function nativeRgb16IsolatedGroup(exportDoc){
   const modes=exactRgb16IsolatedModes;
   const byId=new Map(groups.map(group=>[group.id,group]));
   const ids=new Set(byId.keys());
-  if(ids.size!==groups.length||groups.some(group=>typeof group.id!=='string'||!group.id||!modes.includes(group.blendMode)||group.clipping||
+  if(ids.size!==groups.length||groups.some(group=>typeof group.id!=='string'||!group.id||!modes.includes(group.blendMode)||
     (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
   const ancestors=new Map(), activeGroupIds=new Set();
   for(const group of groups){
@@ -165,8 +165,8 @@ export function nativeRgb16IsolatedGroup(exportDoc){
   }
   const groupClippingBaseIds=new Set();
   if(clipping){
-    // A non-clipped isolated group is one structural sibling/base. Hidden
-    // bases still consume their clips; a clipped group remains unsupported.
+    // Each isolated subtree is one sibling entry. Clipped groups retain
+    // the preceding same-parent base, including structurally hidden bases.
     const check=parent=>{
       const range=parent?intervals.get(parent.id):{first:0,last:exportDoc.layers.length-1};
       const nested=children.get(parent?.id||null);
@@ -175,7 +175,11 @@ export function nativeRgb16IsolatedGroup(exportDoc){
         const group=nested?.get(i);
         if(group){
           if(!check(group))return false;
-          base=true;baseGroup=group.id;i=intervals.get(group.id).last;continue;
+          if(group.clipping===true){
+            if(!base)return false;
+            if(baseGroup)groupClippingBaseIds.add(baseGroup);
+          }else{base=true;baseGroup=group.id;}
+          i=intervals.get(group.id).last;continue;
         }
         const layer=exportDoc.layers[i];
         if(layer.type!=='raster')return false;
@@ -208,34 +212,48 @@ export function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,pla
         opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
         maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null};
     };
+    const makeGroupEntry=group=>{
+      const groupMetadata=metadata.get(group.id);
+      if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
+      if(groupMetadata.visible===false||groupMetadata.opacity<=0)return null;
+      const isolated=build(group);
+      if(!isolated)return null;
+      return {buffer:isolated,x:0,y:0,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
+        maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null};
+    };
     const consumeClips=baseEnd=>{
       const clips=[];
       let end=baseEnd;
-      while(end<interval.last&&!children?.has(end+1)&&planned[end+1].layer.clipping===true&&
-        (planned[end+1].layer.groupId||null)===parentId){
-        const clip=planned[++end].layer;
-        if(clip.visible!==false&&Number(clip.opacity??1)>0)clips.push(end);
+      while(end<interval.last){
+        const group=children?.get(end+1);
+        if(group){
+          if(group.clipping!==true)break;
+          clips.push({group});
+          end=plan.intervals.get(group.id).last;
+          continue;
+        }
+        const clip=planned[end+1].layer;
+        if(clip.clipping!==true||(clip.groupId||null)!==parentId)break;
+        end++;
+        if(clip.visible!==false&&Number(clip.opacity??1)>0)clips.push({index:end});
       }
       return {end,clips};
     };
     const appendStack=(entry,clips)=>{
-      if(clips.length)entry.buffer=compositeNativeRgb16ClippingStack(entry,clips.map(makeEntry));
+      const activeClips=clips.map(clip=>clip.group?makeGroupEntry(clip.group):makeEntry(clip.index)).filter(Boolean);
+      if(activeClips.length)entry.buffer=compositeNativeRgb16ClippingStack(entry,activeClips);
       entries.push(entry);
     };
     for(let i=interval.first;i<=interval.last;i++){
       const nested=children?.get(i);
       if(nested){
-        const groupMetadata=metadata.get(nested.id);
-        if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
+        if(nested.clipping===true)throw new Error('Unexpected orphan native RGB16 clipping group');
         const {end,clips}=consumeClips(plan.intervals.get(nested.id).last);
         i=end;
-        // The isolated native result is a document-sized straight-alpha
-        // base. The parent applies its mask, opacity and blend only once.
-        if(groupMetadata.visible!==false&&groupMetadata.opacity>0){
-          const isolated=build(nested);
-          if(isolated)appendStack({buffer:isolated,x:0,y:0,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
-            maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null},clips);
-        }
+        // Group opacity/mask/blend belong to the parent stack, not to the
+        // isolated child surface. Hidden/empty bases consume the same span.
+        const entry=makeGroupEntry(nested);
+        if(entry)appendStack(entry,clips);
         continue;
       }
       const layer=planned[i].layer,layerGroupId=layer.groupId||null;
@@ -267,7 +285,8 @@ export function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
     const plan=nativeRgb16IsolatedGroup(doc);
     if(!plan)return Infinity;
     // One additional full-document Uint16 RGBA scratch per group used as
-    // a clipping base. The original isolated surfaces remain counted above.
+    // a clipping base. The original isolated surfaces (including clipped
+    // groups retained as sources) remain counted above.
     bytes+=8*pixels*plan.groupClippingBaseIds.size;
   }
   for(const layer of doc.layers){

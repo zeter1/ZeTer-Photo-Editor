@@ -210,7 +210,8 @@ export function createPsdExportController({
       ['color','hue','saturation','luminosity'].includes(entry.blendMode));
     const nativeExactBuffers=new Map();
     const separableFolderRequested=(exportDoc.groups||[]).some(group=>exactSeparableFolderModes.includes(group.blendMode));
-    const requiresExactNative=hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested || nativeRgb16IsolatedExactRequested(exportDoc));
+    const clippedGroupRequested=(exportDoc.groups||[]).some(group=>group.clipping===true);
+    const requiresExactNative=clippedGroupRequested || (hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested || nativeRgb16IsolatedExactRequested(exportDoc)));
     const clipping=nativeRgb16ClippingRequested(exportDoc);
     const isolatedRgb16Group=nativeRgb16IsolatedGroup(exportDoc);
     const nativeExactRgb16 = (requiresExactNative || (hasNativePrecision && isolatedRgb16Group)) && ((!clipping&&!(exportDoc.groups||[]).length) || isolatedRgb16Group) &&
@@ -275,6 +276,7 @@ export function createPsdExportController({
         name:group.name||'Group',
         visible:group.visible!==false,
         collapsed:Boolean(group.collapsed),
+        clipping:group.clipping===true,
         opacity:clamp(Number(group.opacity??1),0,1),
         blendMode:group.blendMode||'pass-through',
         ...(group.mask?{mask:{

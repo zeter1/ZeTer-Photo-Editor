@@ -792,7 +792,12 @@ export async function renderDocument(canvas, doc, { checker = false, rasterOverr
     const image=contentCtx.createImageData(doc.width,doc.height);
     image.data.set(pixelBufferToToneMappedRgba8Preview(nativePreview));
     contentCtx.putImageData(image,0,0);
-  }else await renderGroupHierarchy(contentCanvas, contentCtx, doc, rasterOverrides);
+  }else{
+    // Canvas group hierarchy does not implement group-as-clip semantics.
+    // Never present an unsupported clipped folder as an independent layer.
+    if((doc.groups||[]).some(group=>group.clipping===true))throw new Error('Clipped group preview requires supported native RGB16 sources');
+    await renderGroupHierarchy(contentCanvas, contentCtx, doc, rasterOverrides);
+  }
 
   if(needsCheckerBackdrop){
     ctx.clearRect(0,0,doc.width,doc.height);

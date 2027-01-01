@@ -1960,6 +1960,7 @@ function reconstructPsdGroups(records, warnings, documentWidth, documentHeight) 
       group.collapsed = divider === 2;
       group.visible = !(record.flags & 0x02);
       group.opacity = record.opacity / 255;
+      group.clipping = Boolean(record.clipping);
       group.blendKey = record.sectionBlendKey || record.blendKey || 'pass';
       const maskPixels = buildMaskRgba(record, record.decodedChannels?.get(-2), documentWidth, documentHeight, {targetLeft:0,targetTop:0});
       if (maskPixels) group.mask = { pixels:maskPixels, disabled:Boolean(record.mask?.disabled) };
@@ -1995,6 +1996,7 @@ function reconstructPsdGroups(records, warnings, documentWidth, documentHeight) 
       visible: group.visible !== false,
       effectiveVisible: visible,
       opacity: group.opacity,
+      clipping: group.clipping === true,
       blendMode: groupBlendModeFor(group.blendKey || 'pass', warnings, path.join(' / ')),
       mask: group.mask,
     };
@@ -2941,6 +2943,7 @@ function normalizeExportGroups(groups = []) {
       name: String(group?.name || 'Group').slice(0, 240),
       visible: group?.visible !== false,
       collapsed: Boolean(group?.collapsed),
+      clipping: group?.clipping === true,
       opacity: Math.max(0, Math.min(1, Number(group?.opacity ?? 1))),
       blendMode: group?.blendMode === 'pass-through' || group?.blendMode in PSD_BLEND_KEYS ? group.blendMode : 'pass-through',
       mask: group?.mask?.pixels ? group.mask : null,
@@ -2973,6 +2976,7 @@ function makeExportGroupMarker(group, sectionDivider, version, bitsPerChannel, d
     width: 0,
     height: 0,
     opacity: folder ? group.opacity : 1,
+    clipping: folder && group.clipping === true,
     blendMode: 'source-over',
     visible: folder ? group.visible : false,
     transparencyProtected: false,

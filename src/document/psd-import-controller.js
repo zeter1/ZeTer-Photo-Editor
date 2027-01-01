@@ -116,6 +116,7 @@ export function createPsdImportController({
           name:sourceGroup.name||'PSD Group',
           visible:sourceGroup.visible!==false,
           collapsed:Boolean(sourceGroup.collapsed),
+          clipping:sourceGroup.clipping===true,
           opacity:clamp(Number(sourceGroup.opacity??1),0,1),
           blendMode:sourceGroup.blendMode||'pass-through',
         });
