@@ -110,6 +110,18 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
  await waitFor('valid recovery control pixels',async()=>equal(await sample(),green)&&await run(()=>[...document.querySelectorAll('.layer-group-name')].some(n=>n.textContent==='Recovery group')),16000);
  assert(await run(()=>{
   const state={downloads:[],urls:new Map(),url:URL.createObjectURL,click:HTMLAnchorElement.prototype.click};
+  // This journey intentionally exercises a handled render failure. Keep the
+  // harness strict for every other console error, and prove each expected log.
+  state.consoleError=console.error;state.expectedPhase=null;state.expectedErrors=[];
+  console.error=function(...args){
+   const error=args[0];
+   if(state.expectedPhase&&args.length===1&&error instanceof Error&&
+      error.message==='Clipped group preview requires supported native RGB16 sources'&&
+      String(error.stack).includes('renderDocument')){
+    state.expectedErrors.push(state.expectedPhase);return;
+   }
+   return state.consoleError.apply(this,args);
+  };
   window.__rgb16RecoveryCapture=state;URL.createObjectURL=function(blob,...args){const url=state.url.call(URL,blob,...args);if(blob instanceof Blob)state.urls.set(url,blob);return url;};
   HTMLAnchorElement.prototype.click=function(...args){const blob=state.urls.get(this.href);if(blob&&this.download)state.downloads.push({blob,name:this.download});return state.click.apply(this,args);};return true;
  }),'capture actual ZPE save for recovery fixture');
@@ -121,6 +133,7 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
    const project=JSON.parse(await saved.blob.text()),group=project.groups.find(g=>g.name==='Recovery group');
    if(!group||group.clipping===true)return false;
    group.clipping=true;group.blendMode='pass-through';
+   window.__rgb16RecoveryCapture.expectedPhase='unsupported-open';
    const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(project)],'unsupported-clipped-recovery.zpe',{type:'application/json'}));
    const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
   }),'open unsupported clipped group in ZPE');
@@ -130,6 +143,8 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
   }),16000);
   const unavailable=await sample();
   assert(unavailable&&unavailable.every(v=>v===0),'unsupported current document must clear old visible pixels');
+  assert(await run(()=>window.__rgb16RecoveryCapture.expectedErrors.includes('unsupported-open')),'actual handled render failure logged for unsupported open');
+  assert(await run(()=>{const c=document.querySelector('#overlayCanvas');return c.width===2&&c.height===2&&Array.from(c.getContext('2d').getImageData(0,0,2,2).data).every(v=>v===0);}), 'unsupported current document must clear overlay pixels');
   assert(await run(()=>{
    const row=[...document.querySelectorAll('.layer-group-row')].find(x=>x.textContent.includes('Recovery group'));
    if(!row)return false;row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:30,clientY:30}));
@@ -137,14 +152,147 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
    if(!action||action.disabled)return false;action.click();
    const form=document.querySelector('.modal[aria-label="Параметры группы"]');
    if(form?.elements?.clipping?.value!=='enabled')return false;
+   window.__rgb16RecoveryCapture.expectedPhase=null;
    form.elements.clipping.value='disabled';form.requestSubmit();return true;
   }),'disable existing unsupported clipping through actual Properties');
   await waitFor('recovered preview and marker cleared',async()=>equal(await sample(),green)&&await run(()=>{
    const name=[...document.querySelectorAll('.layer-group-name')].find(n=>n.textContent==='Recovery group');
    return name&&!name.title.includes('Обтравочная группа');
   }),16000);
-  console.log('RGB16 clipped group current-owner unavailable preview and Properties recovery PASS');
+  assert(await run(()=>{
+   const undo=document.querySelector('#undoBtn');if(!undo||undo.disabled)return false;
+   window.__rgb16RecoveryCapture.expectedPhase='undo';undo.click();return true;
+  }),'actual History Undo of clipping recovery');
+  await waitFor('History Undo restores unavailable clipped group',async()=>await run(()=>{
+   const name=[...document.querySelectorAll('.layer-group-name')].find(n=>n.textContent==='↳ Recovery group');
+   return name?.title.includes('Обтравочная группа')&&document.querySelector('#statusText')?.textContent.includes('Clipped group preview requires supported native RGB16 sources');
+  })&&equal(await sample(),Array(16).fill(0)),16000);
+  assert(await run(()=>window.__rgb16RecoveryCapture.expectedErrors.includes('undo')),'actual handled render failure logged for History Undo');
+  assert(await run(()=>{
+   const redo=document.querySelector('#redoBtn');if(!redo||redo.disabled)return false;
+   window.__rgb16RecoveryCapture.expectedPhase=null;redo.click();return true;
+  }),'actual History Redo of clipping recovery');
+  await waitFor('History Redo restores valid preview',async()=>equal(await sample(),green)&&await run(()=>{
+   const name=[...document.querySelectorAll('.layer-group-name')].find(n=>n.textContent==='Recovery group');
+   return name&&!name.title.includes('Обтравочная группа');
+  }),16000);
+  console.log('RGB16 clipped group current-owner unavailable preview, Properties and History recovery PASS');
+  await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert});
  }finally{
-  await run(()=>{const state=window.__rgb16RecoveryCapture;if(state){URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16RecoveryCapture;}return true;});
+  await run(()=>{const state=window.__rgb16RecoveryCapture;if(state){console.error=state.consoleError;URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16RecoveryCapture;}return true;});
+ }
+}
+
+
+// The native mask decoder is a real async boundary of the bundled renderer.
+// Hold only the unique fixture image, then deliver its error after the actual
+// project-open transaction has installed a different document. No sliced
+// source, synthetic queue, or production test hook is used.
+async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert}){
+ const run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
+ const red=Array.from({length:4},()=>[255,0,0,255]).flat();
+ const marker=Array.from({length:4},()=>[13,47,83,255]).flat();
+ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ assert(await run(async()=>{
+  const capture=window.__rgb16RecoveryCapture;
+  const saved=capture.downloads.find(d=>d.name.toLowerCase().endsWith('.zpe'));
+  if(!saved||capture.expectedPhase!==null)return false;
+  const original=JSON.parse(await saved.blob.text());
+  const old=JSON.parse(JSON.stringify(original)),next=JSON.parse(JSON.stringify(original));
+  const group=old.groups.find(g=>g.name==='Recovery group'),nextGroup=next.groups.find(g=>g.name==='Recovery group');
+  if(!group||!nextGroup)return false;
+  const mask=document.createElement('canvas');mask.width=2;mask.height=2;
+  const maskCtx=mask.getContext('2d');maskCtx.fillStyle='rgb(251,249,247)';maskCtx.fillRect(0,0,2,2);
+  const target=mask.toDataURL();
+  old.name='Recovery deferred owner';group.name='Recovery deferred group';
+  group.clipping=true;group.blendMode='source-over';group.mask={enabled:true,dataUrl:target,density:1,feather:0,linked:true};
+  next.name='Recovery next owner';nextGroup.name='Recovery next group';nextGroup.visible=false;
+  const open=(project,name)=>{
+   const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(project)],name,{type:'application/json'}));
+   const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const ctxProto=CanvasRenderingContext2D.prototype,clear=ctxProto.clearRect,NativeImage=window.Image;
+  const src=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
+  const status=document.querySelector('#statusText');
+  if(!src?.set||!src.get||!status)return false;
+  const sample=canvas=>Array.from(canvas.getContext('2d').getImageData(0,0,2,2).data);
+  const gate={clear,NativeImage,next,open,lastBuffer:null,buffer:null,image:null,stack:null,released:false,beforeNext:null,statuses:[],observer:null};
+  capture.gate=gate;
+  const readStatusRecords=records=>{for(const record of records)for(const node of record.addedNodes)gate.statuses.push(node.textContent);};
+  gate.observer=new MutationObserver(readStatusRecords);gate.observer.observe(status,{childList:true});
+  gate.flushStatus=()=>readStatusRecords(gate.observer.takeRecords());
+  ctxProto.clearRect=function(...args){
+   const stack=String(new Error().stack);
+   if(this.canvas.width===2&&this.canvas.height===2&&!this.canvas.isConnected&&stack.includes('renderDocument')&&stack.includes('drainRenderQueue')){
+    gate.lastBuffer=this.canvas;
+    if(gate.released&&!gate.beforeNext&&this.canvas===gate.buffer){
+     gate.beforeNext={buffer:sample(this.canvas),visible:sample(document.querySelector('#editorCanvas')),status:status.textContent};
+    }
+   }
+   return clear.apply(this,args);
+  };
+  function GatedImage(...args){
+   const img=new NativeImage(...args);
+   Object.defineProperty(img,'src',{configurable:true,get(){return src.get.call(this);},set(value){
+    if(value===target&&!gate.image){
+     gate.image=this;gate.stack=String(new Error().stack);gate.buffer=gate.lastBuffer;return;
+    }
+    src.set.call(this,value);
+   }});
+   return img;
+  }
+  GatedImage.prototype=NativeImage.prototype;Object.setPrototypeOf(GatedImage,NativeImage);
+  window.Image=GatedImage;
+  open(old,'recovery-deferred-owner.zpe');return true;
+ }),'install unique mask decode gate and open old owner through actual project input');
+ try{
+  await waitFor('old owner reaches native prepareMask with render buffer',()=>run(()=>{
+   const g=window.__rgb16RecoveryCapture.gate;
+   return Boolean(g.image&&g.buffer&&g.stack.includes('getImage')&&g.stack.includes('prepareMask')&&
+    document.querySelector('#documentTitle')?.textContent==='Recovery deferred owner'&&
+    [...document.querySelectorAll('.layer-group-name')].some(n=>n.textContent==='↳ Recovery deferred group'));
+  }),16000);
+  assert(await run(words=>{
+   const g=window.__rgb16RecoveryCapture.gate;
+   // Mark only the unpublished scratch surface, never the visible document.
+   const ctx=g.buffer.getContext('2d'),image=ctx.createImageData(2,2);image.data.set(words);ctx.putImageData(image,0,0);
+   g.open(g.next,'recovery-next-owner.zpe');return true;
+  },marker),'replace old owner while native mask decode remains pending');
+  await waitFor('next owner installed before old failure',()=>run(()=>{
+   const g=window.__rgb16RecoveryCapture.gate;
+   return !g.released&&document.querySelector('#documentTitle')?.textContent==='Recovery next owner'&&
+    document.querySelector('#statusText')?.textContent==='Проект открыт'&&
+    [...document.querySelectorAll('.layer-group-name')].some(n=>n.textContent==='Recovery next group');
+  }),16000);
+  const pending=await run(()=>{
+   const g=window.__rgb16RecoveryCapture.gate,c=document.querySelector('#editorCanvas');
+   const visible=Array.from(c.getContext('2d').getImageData(0,0,2,2).data);
+   g.observer.takeRecords();g.statuses.length=0;g.released=true;
+   // getImage resolves null, native mask preparation refuses the frame,
+   // and the production renderDocument guard rejects the old request.
+   g.image.dispatchEvent(new Event('error'));
+   return visible;
+  });
+  assert(Array.isArray(pending)&&pending.length===16&&!equal(pending,marker),'partial scratch must not have reached the visible canvas');
+  await waitFor('next owner renders correct red frame after old failure',()=>run(words=>{
+   const c=document.querySelector('#editorCanvas'),g=window.__rgb16RecoveryCapture.gate;
+   return Boolean(g.beforeNext)&&JSON.stringify(Array.from(c.getContext('2d').getImageData(0,0,2,2).data))===JSON.stringify(words);
+  },red),16000);
+  const observed=await run(()=>{
+   const g=window.__rgb16RecoveryCapture.gate;g.flushStatus();
+   return {beforeNext:g.beforeNext,status:document.querySelector('#statusText').textContent,statuses:g.statuses};
+  });
+  assert(equal(observed.beforeNext.buffer,marker),'superseded failure must not clear scratch before next render starts');
+  assert(equal(observed.beforeNext.visible,pending),'superseded failure must not change pending owner visible pixels');
+  assert(observed.beforeNext.status==='Проект открыт'&&observed.status==='Проект открыт'&&
+   !observed.statuses.some(t=>t.includes('Ошибка рендера')||t.includes('Clipped group preview requires')),'superseded failure must not publish even a transient error status');
+  console.log('RGB16 deferred native mask error after actual owner replacement: status, scratch, visible frame and next successful render PASS');
+ }finally{
+  await run(()=>{
+   const capture=window.__rgb16RecoveryCapture,g=capture?.gate;if(!g)return true;
+   CanvasRenderingContext2D.prototype.clearRect=g.clear;window.Image=g.NativeImage;g.observer?.disconnect();
+   if(g.image&&!g.released){g.released=true;g.image.dispatchEvent(new Event('error'));}
+   delete capture.gate;return true;
+  });
  }
 }
