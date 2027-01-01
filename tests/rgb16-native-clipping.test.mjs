@@ -234,3 +234,55 @@ test('group-base clipping preflight counts full-document scratch and rejects uns
   assert.equal(JSON.stringify(x),before);
  }
 });
+
+
+test('clipped-group entry: all 16 modes, raster/group base, root/nested, independent words and editable PSD/PSB',async()=>{
+ const b=[10001,32003,55007,40011,9001,8003,7007,0],s=[58013,4001,29017,33019,M,M,M,M];
+ for(const parent of [null,'outer'])for(const groupBase of [false,true])for(const mode of modes){
+  const label=JSON.stringify({parent,groupBase,mode});
+  const mask={enabled:true,invert:true,density:.5};
+  const groups=[{id:'clip-group',name:'clip-group',parentGroupId:parent,blendMode:mode,clipping:true,visible:true,opacity:.6,mask}];
+  if(groupBase)groups.push({id:'base-group',name:'base-group',parentGroupId:parent,blendMode:'source-over',visible:true,opacity:.75});
+  if(parent)groups.push({id:parent,name:parent,blendMode:'source-over',visible:true,opacity:1});
+  const d=document([layer('base',b,{groupId:groupBase?'base-group':parent,opacity:groupBase?1:.75}),layer('child',s,{groupId:'clip-group'})],groups);
+  const before=JSON.stringify(d),a=s[3]/M*.6*128/255;
+  const expected=blend(b.slice(0,3),s,mode).map((v,i)=>Math.round(b[i]*(1-a)+v*a)).concat(Math.round(b[3]*.75),0,0,0,0);
+  const out=await maskedController().prepareDocument(d);
+  assert.equal(out.composite,null,label);
+  assert.deepEqual([...out.compositePixelBuffer.data],expected,label);
+  const preview=await prepareNativeRgb16GroupPreview(d,{prepareMask:async(_,bounds)=>Uint8ClampedArray.from({length:bounds.width*bounds.height*4},(_,i)=>i%4===3?128:255)});
+  assert.ok(preview,label);
+  assert.deepEqual([...preview.data],expected,label);
+  assert.equal(out.groups.find(g=>g.key==='clip-group').clipping,true,label);
+  for(const encode of [encodePsd,encodePsb]){
+   const bytes=new Uint8Array(encode({width:2,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+   const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-18,18);
+   const matte=expected.slice(0,3).map(v=>Math.round(v*expected[3]/M+M-expected[3]));
+   assert.deepEqual(Array.from({length:9},(_,i)=>raw.getUint16(i*2,false)),[0,matte[0],0,matte[1],0,matte[2],0,expected[3],0],label);
+   const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+   const group=parsed.groups.find(g=>g.name==='clip-group'),base=parsed.layers.find(l=>l.name==='base'),child=parsed.layers.find(l=>l.name==='child');
+   assert.equal(group.clipping,true,label);assert.equal(group.blendMode,mode,label);assert.equal(group.mask.pixels[3],128,label);
+   assert.equal(group.parentKey||null,parent?parsed.groups.find(g=>g.name===parent).key:null,label);
+   assert.equal(child.groupKey,group.key,label);assert.deepEqual([...child.pixelBuffer.data],s,label);assert.deepEqual([...base.pixelBuffer.data],b,label);
+  }
+  assert.equal(JSON.stringify(d),before,label);
+ }
+});
+
+test('hidden and zero-opacity clipped groups consume their sibling entry without replacing the base',async()=>{
+ const b=layer('base',[10001,20003,30007,32768,1234,2345,3456,0]);
+ const child=layer('child',[1,2,3,M,M,M,M,M],{groupId:'g'});
+ const following=layer('following',[45009,46011,47013,M,M,M,M,M],{clipping:true});
+ const next=layer('next',[11001,21003,31007,M],{x:1});
+ const g={id:'g',name:'g',blendMode:'source-over',clipping:true,visible:false,opacity:1};
+ const d=document([b,child,following,next],[g]);
+ const expected=[45009,46011,47013,32768,11001,21003,31007,M];
+ for(const state of [{visible:false,opacity:1},{visible:true,opacity:0},{visible:true,opacity:1}]){
+  Object.assign(g,state);child.visible=state.opacity!==1||!state.visible;
+  const before=JSON.stringify(d);
+  const out=await controller().prepareDocument(d);
+  assert.deepEqual([...out.compositePixelBuffer.data],expected);
+  const preview=await prepareNativeRgb16GroupPreview(d);assert.ok(preview);
+  assert.deepEqual([...preview.data],expected);assert.equal(JSON.stringify(d),before);
+ }
+});
