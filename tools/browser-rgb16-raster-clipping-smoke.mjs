@@ -87,3 +87,64 @@ async function verifyCase(client,{evaluate,waitFor,assert},nested,groupBase=fals
   await run(()=>{const state=window.__rgb16ClipCapture;if(state){URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16ClipCapture;}return true;});
  }
 }
+
+ // Actual file:// recovery: the previous document is visibly nonempty at the
+ // same dimensions. A deliberately unsupported clipped Pass Through folder
+ // in a saved ZPE must not display those old pixels as its own preview.
+export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,waitFor,assert}){
+ const run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
+ const pixels=rgba=>createPixelBuffer({width:2,height:2,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(Array.from({length:4},()=>rgba).flat())});
+ const base=[65535,0,0,65535],top=[0,65535,0,65535];
+ const fixture=encodePsd({width:2,height:2,bitsPerChannel:16,colorMode:3,
+  groups:[{key:'clipGroup',name:'Recovery group',blendMode:'source-over',opacity:1,visible:true}],
+  layers:[{name:'Recovery top',groupKey:'clipGroup',x:0,y:0,width:2,height:2,pixelBuffer:pixels(top),blendMode:'source-over',opacity:1,visible:true},
+   {name:'Recovery base',x:0,y:0,width:2,height:2,pixelBuffer:pixels(base),blendMode:'source-over',opacity:1,visible:true}],
+  compositePixelBuffer:pixels(top)});
+ const sample=()=>run(()=>{const c=document.querySelector('#editorCanvas');return c.width===2&&c.height===2?Array.from(c.getContext('2d').getImageData(0,0,2,2).data):null;});
+ const green=Array.from({length:4},()=>[0,255,0,255]).flat();
+ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ assert(await run(b64=>{
+  const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],'recovery-native.psd'));
+  const input=document.querySelector('#fileInput');window.confirm=()=>true;input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+ },Buffer.from(fixture).toString('base64')),'import valid RGB16 recovery control');
+ await waitFor('valid recovery control pixels',async()=>equal(await sample(),green)&&await run(()=>[...document.querySelectorAll('.layer-group-name')].some(n=>n.textContent==='Recovery group')),16000);
+ assert(await run(()=>{
+  const state={downloads:[],urls:new Map(),url:URL.createObjectURL,click:HTMLAnchorElement.prototype.click};
+  window.__rgb16RecoveryCapture=state;URL.createObjectURL=function(blob,...args){const url=state.url.call(URL,blob,...args);if(blob instanceof Blob)state.urls.set(url,blob);return url;};
+  HTMLAnchorElement.prototype.click=function(...args){const blob=state.urls.get(this.href);if(blob&&this.download)state.downloads.push({blob,name:this.download});return state.click.apply(this,args);};return true;
+ }),'capture actual ZPE save for recovery fixture');
+ try{
+  assert(await run(()=>{document.querySelector('[data-menu="file"]').click();const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('Сохранить проект'));if(!action||action.disabled)return false;action.click();return true;}),'save valid recovery control');
+  await waitFor('saved recovery control ZPE',()=>run(()=>window.__rgb16RecoveryCapture.downloads.some(d=>d.name.toLowerCase().endsWith('.zpe'))),12000);
+  assert(await run(async()=>{
+   const saved=window.__rgb16RecoveryCapture.downloads.find(d=>d.name.toLowerCase().endsWith('.zpe'));
+   const project=JSON.parse(await saved.blob.text()),group=project.groups.find(g=>g.name==='Recovery group');
+   if(!group||group.clipping===true)return false;
+   group.clipping=true;group.blendMode='pass-through';
+   const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(project)],'unsupported-clipped-recovery.zpe',{type:'application/json'}));
+   const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+  }),'open unsupported clipped group in ZPE');
+  await waitFor('unsupported group visible in layer panel and explicit render error',()=>run(()=>{
+   const name=[...document.querySelectorAll('.layer-group-name')].find(n=>n.textContent==='↳ Recovery group');
+   return name?.title.includes('Обтравочная группа')&&document.querySelector('#statusText')?.textContent.includes('Clipped group preview requires supported native RGB16 sources');
+  }),16000);
+  const unavailable=await sample();
+  assert(unavailable&&unavailable.every(v=>v===0),'unsupported current document must clear old visible pixels');
+  assert(await run(()=>{
+   const row=[...document.querySelectorAll('.layer-group-row')].find(x=>x.textContent.includes('Recovery group'));
+   if(!row)return false;row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:30,clientY:30}));
+   const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('Параметры группы'));
+   if(!action||action.disabled)return false;action.click();
+   const form=document.querySelector('.modal[aria-label="Параметры группы"]');
+   if(form?.elements?.clipping?.value!=='enabled')return false;
+   form.elements.clipping.value='disabled';form.requestSubmit();return true;
+  }),'disable existing unsupported clipping through actual Properties');
+  await waitFor('recovered preview and marker cleared',async()=>equal(await sample(),green)&&await run(()=>{
+   const name=[...document.querySelectorAll('.layer-group-name')].find(n=>n.textContent==='Recovery group');
+   return name&&!name.title.includes('Обтравочная группа');
+  }),16000);
+  console.log('RGB16 clipped group current-owner unavailable preview and Properties recovery PASS');
+ }finally{
+  await run(()=>{const state=window.__rgb16RecoveryCapture;if(state){URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16RecoveryCapture;}return true;});
+ }
+}
