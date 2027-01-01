@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPixelBuffer, serializePixelBufferSource } from '../src/core/pixel-buffer.js';
-import { createDocument, createLayerGroup, sanitizeProject } from '../src/core/state.js';
+import { createDocument, createLayerGroup, sanitizeProject, snapshotDocument, restoreDocument } from '../src/core/state.js';
+import { HistoryStack } from '../src/core/history.js';
 import { createPsdExportController } from '../src/document/psd-export-controller.js';
 import { encodePsd, encodePsb, decodePsd } from '../src/formats/psd.js';
 
@@ -148,4 +149,35 @@ test('ZPE: serialized group clipping survives sanitization; legacy group is not 
   assert.equal(restored.groups.find(g => g.id === 'clipped').clipping, true,
     'canonical project sanitization discarded folder clipping');
   assert.equal(Boolean(restored.groups.find(g => g.id === 'legacy').clipping), false);
+});
+
+test('History Undo/Redo restores strict group clipping flags without changing native sources', () => {
+  const doc = createDocument({width: 2, height: 1});
+  doc.layers = [layer('base', baseWords), layer('child', childWords, 'g')];
+  doc.groups = [createLayerGroup({id: 'g', name: 'Folder', blendMode: 'source-over'})];
+  delete doc.groups[0].clipping; // Legacy snapshot predates the canonical flag.
+  const legacy = snapshotDocument(doc);
+  const sources = doc.layers.map(item => item.highDepthSource);
+  const history = new HistoryStack(10, 1024 * 1024, {shareNativeDataUrls: true});
+  history.push('legacy', legacy);
+  doc.groups[0].clipping = true;
+  history.push('clipped', snapshotDocument(doc));
+  const undone = restoreDocument(history.undo().snapshot);
+  const redone = restoreDocument(history.redo().snapshot);
+  assert.equal(undone.groups[0].clipping, false, 'legacy History group must be explicitly non-clipped');
+  assert.equal(redone.groups[0].clipping, true);
+  assert.deepEqual(undone.layers.map(item => item.highDepthSource), sources);
+  assert.deepEqual(redone.layers.map(item => item.highDepthSource), sources);
+  assert.deepEqual(undone.layers.map(item => item.id), ['base', 'child']);
+  assert.equal(redone.layers[1].groupId, 'g');
+  assert.equal(history.entries[0].snapshot, legacy, 'stored snapshot must not be rewritten');
+});
+
+test('History restore treats non-boolean legacy group clipping values as false', () => {
+  for (const value of [false, null, 1, 'true', 'false', {}]) {
+    const doc = createDocument({width: 2, height: 1});
+    doc.groups = [createLayerGroup({id: 'g'})];
+    doc.groups[0].clipping = value;
+    assert.equal(restoreDocument(snapshotDocument(doc)).groups[0].clipping, false);
+  }
 });

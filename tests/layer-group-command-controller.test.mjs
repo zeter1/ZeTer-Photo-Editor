@@ -277,3 +277,52 @@ test('step moves share the command owner and selected wrapper', () => {
   assert.equal(h.controller.moveSelectedLayer(1), false);
   assert.deepEqual(h.commits, ['Поднять слой']);
 });
+
+test('group properties can disable existing clipping even on an unsupported document', () => {
+  const { doc, child } = makeNestedDocument();
+  child.clipping = true;
+  child.blendMode = 'source-over';
+  const h = createHarness(doc);
+  assert.equal(h.controller.editGroupProperties(doc, child.id), true);
+  const modal = h.modals.at(-1);
+  const clipping = modal.fields.find(field => field.name === 'clipping');
+  assert.ok(clipping, 'group clipping must be editable');
+  assert.equal(clipping.value, 'enabled');
+  assert.ok(clipping.options.some(([value]) => value === 'disabled'));
+  modal.onSubmit({blendMode: 'source-over', opacity: '100', clipping: 'disabled'});
+  assert.equal(child.clipping, false);
+  assert.deepEqual(h.commits, ['Параметры группы']);
+  assert.equal(h.controller.editGroupProperties(doc, child.id), true);
+  h.modals.at(-1).onSubmit({blendMode: 'source-over', opacity: '100', clipping: 'disabled'});
+  assert.deepEqual(h.commits, ['Параметры группы'], 'no-op must not publish History');
+});
+
+test('clipped group recovery respects stale document and newly locked ancestor', () => {
+  const { doc, root, child } = makeNestedDocument();
+  child.clipping = true;
+  child.blendMode = 'source-over';
+  const h = createHarness(doc);
+  const values = {blendMode: 'source-over', opacity: '100', clipping: 'disabled'};
+  assert.equal(h.controller.editGroupProperties(doc, child.id), true);
+  const stale = h.modals.at(-1);
+  h.setDocument(createDocument({name: 'other'}));
+  stale.onSubmit(values);
+  assert.equal(child.clipping, true);
+  assert.deepEqual(h.commits, []);
+  h.setDocument(doc);
+  assert.equal(h.controller.editGroupProperties(doc, child.id), true);
+  root.locked = true;
+  h.modals.at(-1).onSubmit(values);
+  assert.equal(child.clipping, true);
+  assert.deepEqual(h.commits, []);
+});
+
+test('group properties refuse to enable clipping on an unsupported orphan shape group', () => {
+  const { doc, child } = makeNestedDocument();
+  child.blendMode = 'source-over';
+  const h = createHarness(doc);
+  assert.equal(h.controller.editGroupProperties(doc, child.id), true);
+  h.modals.at(-1).onSubmit({blendMode: 'source-over', opacity: '100', clipping: 'enabled'});
+  assert.equal(child.clipping, false);
+  assert.deepEqual(h.commits, []);
+});
