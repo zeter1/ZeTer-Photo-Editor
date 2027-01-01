@@ -21,11 +21,14 @@ export function syncBlendingPreviewCanvas(preview, {
   sourceCanvas,
   windowTarget = globalThis.window,
 } = {}) {
-  if (!preview || !documentValue || !sourceCanvas || preview.document !== documentValue ||
+  if (!preview || !documentValue || preview.document !== documentValue ||
       !preview.canvas?.isConnected ||
-      documentValue.layers?.find(item => item.id === preview.layer?.id) !== preview.layer ||
-      sourceCanvas.width !== documentValue.width || sourceCanvas.height !== documentValue.height) return false;
+      documentValue.layers?.find(item => item.id === preview.layer?.id) !== preview.layer) return false;
   const canvas = preview.canvas;
+  if (!sourceCanvas || sourceCanvas.width !== documentValue.width || sourceCanvas.height !== documentValue.height) {
+    canvas.width = canvas.width;
+    return false;
+  }
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (width < 1 || height < 1) return false;

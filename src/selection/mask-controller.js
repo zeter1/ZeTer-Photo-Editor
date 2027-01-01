@@ -58,7 +58,9 @@ export function createSelectionMaskController({
     if (layer.type === 'adjustment') {
       ctx.imageSmoothingEnabled = true;
       if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(getSourceCanvas(), 0, 0, ownerDocument.width, ownerDocument.height, 0, 0, width, height);
+      const sourceCanvas = getSourceCanvas();
+      if (!sourceCanvas || ownerDocument !== getDocument()) return null;
+      ctx.drawImage(sourceCanvas, 0, 0, ownerDocument.width, ownerDocument.height, 0, 0, width, height);
     } else {
       ctx.scale(factor, factor);
       const plain = {
@@ -283,6 +285,7 @@ export function createSelectionMaskController({
     const alpha = new Uint8ClampedArray(width * height);
     for (let index = 0; index < alpha.length; index += 1) alpha[index] = image.data[index * 4 + 3];
     const sourceRgba = await selectionRefineSourceRgba(layer, sourceWidth, sourceHeight, previewScale, ownerDocument);
+    if (!sourceRgba) return null;
     return { alpha, sourceRgba, width, height, scale:previewScale, sourceWidth, sourceHeight };
   }
 

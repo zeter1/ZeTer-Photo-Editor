@@ -119,6 +119,7 @@ let renderVersion = 0;
 let renderFrame = 0;
 let renderBusy = false;
 let renderPending = null;
+let publishedRender = null;
 const renderBuffer = document.createElement('canvas');
 let dirty = false;
 let documentChangeSerial = 0;
@@ -252,7 +253,7 @@ const selectionMaskController = createSelectionMaskController({
   },
   rendering: {
     renderLayer,
-    getSourceCanvas: () => els.canvas,
+    getSourceCanvas: () => currentRenderSource(els.canvas),
   },
   ui: {
     showModal: options => showModal(options),
@@ -323,7 +324,7 @@ const layerBlendingController = createLayerBlendingController({
     markTransientChange: () => { documentChangeSerial += 1; },
     blockPendingDocumentEdit,
   },
-  renderApi: { render, updateLayerControls, getSourceCanvas: () => els.canvas },
+  renderApi: { render, updateLayerControls, getSourceCanvas: () => currentRenderSource(els.canvas) },
   ui: {
     modalRoot: els.modalRoot,
     blendControl: els.blend,
@@ -731,7 +732,7 @@ const textEditController = createTextEditController({
     updateLayers: () => layersPanelController.render(),
     refreshInspectorPanels,
     drawOverlay,
-    getSourceCanvas: () => renderBuffer,
+    getSourceCanvas: () => currentRenderSource(renderBuffer),
     getZoom: () => zoom,
     getToolOpacity: () => Number(els.toolOpacity.value) / 100,
   },
@@ -1187,7 +1188,7 @@ const selectionGestures = createSelectionGestureController({
     getCurrentTool: () => currentTool,
     getZoom: () => zoom,
     getDocument: () => doc,
-    getCanvasContext: () => els.canvas.getContext('2d', { alpha:true }),
+    getCanvasContext: () => currentRenderSource(els.canvas)?.getContext('2d', { alpha:true }),
   },
   ui: {
     setSelectionTypeValue: value => { if (els.selectionType) els.selectionType.value = value; },
@@ -1629,9 +1630,17 @@ function selectionIntersectsLayer(layer, shape = selectionShape) {
   return selectionBoundsSnapshot.x < bounds.x+bounds.width && selectionBoundsSnapshot.x+selectionBoundsSnapshot.width > bounds.x && selectionBoundsSnapshot.y < bounds.y+bounds.height && selectionBoundsSnapshot.y+selectionBoundsSnapshot.height > bounds.y;
 }
 
+function isCurrentRender(request) {
+  return Boolean(request && request.version === renderVersion && request.owner === doc && request.sessionId === activeSessionId);
+}
+
+function currentRenderSource(canvas) {
+  return isCurrentRender(publishedRender) ? canvas : null;
+}
+
 function render({ paintPreview = false } = {}) {
   const version = ++renderVersion;
-  renderPending = { paintPreview, version };
+  renderPending = { paintPreview, version, owner: doc, sessionId: activeSessionId };
   if (renderBusy || renderFrame) return;
   renderFrame = requestAnimationFrame(() => {
     renderFrame = 0;
@@ -1644,16 +1653,21 @@ async function drainRenderQueue() {
   const request = renderPending;
   renderPending = null;
   renderBusy = true;
+  let framePublished = false;
   try {
+    if (!isCurrentRender(request)) return;
     const rasterOverrides = request.paintPreview ? rasterEdit.paintPreviewOverrides() : null;
     const previewDoc = textEditController.documentWithPreview(doc);
     await renderDocument(renderBuffer, previewDoc, { checker: false, rasterOverrides });
     if (request.version !== renderVersion) return;
+    if (!isCurrentRender(request)) return;
     if (els.canvas.width !== doc.width) els.canvas.width = doc.width;
     if (els.canvas.height !== doc.height) els.canvas.height = doc.height;
     const visibleCtx = els.canvas.getContext('2d', { alpha: true });
     visibleCtx.clearRect(0, 0, doc.width, doc.height);
     visibleCtx.drawImage(renderBuffer, 0, 0);
+    publishedRender = request;
+    framePublished = true;
     // Display-only diagnostic: never touch renderBuffer, layer previews or exports.
     if (rawClippingWarningEnabled && selected()?.rawDng && !request.paintPreview) {
       const summaryOutput=els.props.querySelector('[data-raw-clipping-summary]');
@@ -1664,7 +1678,7 @@ async function drainRenderQueue() {
           if(summaryOutput)summaryOutput.textContent='Анализ большого RGB кадра…';
           summary=await markDisplayClippingWarningOnCanvas(visibleCtx,{
             width:doc.width,height:doc.height,
-            shouldContinue:()=>request.version===renderVersion,
+            shouldContinue:()=>isCurrentRender(request),
             yieldFrame:()=>new Promise(resolve=>requestAnimationFrame(resolve)),
           });
         }else{
@@ -1672,14 +1686,15 @@ async function drainRenderQueue() {
           summary=markDisplayClippingWarning(pixels.data);
           visibleCtx.putImageData(pixels,0,0);
         }
-        if(summary&&request.version===renderVersion&&summaryOutput)summaryOutput.textContent=
+        if(summary&&isCurrentRender(request)&&summaryOutput)summaryOutput.textContent=
           'Света: '+summary.highlights+' · тени: '+summary.shadows+
           ' из '+summary.eligible+' видимых пикселей';
       }catch(error){
-        if(request.version===renderVersion&&summaryOutput)
+        if(isCurrentRender(request)&&summaryOutput)
           summaryOutput.textContent='Анализ RGB недоступен: '+error.message;
       }
     }
+    if (!isCurrentRender(request)) return;
     textEditController.syncPreviewCanvas();
     layerBlendingController.syncPreviewCanvas();
     if (!request.paintPreview) {
@@ -1688,8 +1703,24 @@ async function drainRenderQueue() {
       drawOverlay();
     }
   } catch (error) {
+    if (request.version !== renderVersion) return;
+    if (!isCurrentRender(request)) return;
     console.error(error);
+    if (framePublished) {
+      // A diagnostic/overlay error must not discard an already valid frame.
+      setStatus(`Ошибка обновления предпросмотра: ${error.message}`);
+      return;
+    }
+    publishedRender = null;
+    // Reset all surfaces, including any partially drawn or foreign-document pixels.
+    for (const canvas of [renderBuffer, els.canvas, els.overlay]) {
+      canvas.width = doc.width;
+      canvas.height = doc.height;
+    }
     setStatus(`Ошибка рендера: ${error.message}`);
+    // Keep document editing available; preview consumers must not reuse stale pixels.
+    try { textEditController.syncPreviewCanvas(); } catch (previewError) { console.error(previewError); }
+    try { layerBlendingController.syncPreviewCanvas(); } catch (previewError) { console.error(previewError); }
   } finally {
     renderBusy = false;
     if (renderPending && !renderFrame) {
@@ -2627,6 +2658,7 @@ function finishPenPath({forceClosed=false}={}){
   return false;
 }
 function magicWandSelect(point){
+  if (!currentRenderSource(els.canvas)) { setStatus('Предпросмотр недоступен'); return false; }
   const width=els.canvas.width,height=els.canvas.height,total=width*height;if(total>8_000_000){toast('Волшебная палочка: изображение слишком большое для безопасного выделения','warn');setStatus('Уменьшите изображение до 8 МП для волшебной палочки');return false;}
   const x0=clamp(Math.floor(point.x),0,width-1),y0=clamp(Math.floor(point.y),0,height-1);const data=els.canvas.getContext('2d',{alpha:true}).getImageData(0,0,width,height).data;const seed=(y0*width+x0)*4;const target=[data[seed],data[seed+1],data[seed+2],data[seed+3]];const tolerance=(Number(els.fillTolerance?.value)||0)*4.42;const selectedMask=new Uint8Array(total);const queue=new Int32Array(total);let head=0,tail=0;queue[tail++]=y0*width+x0;selectedMask[y0*width+x0]=1;
   const similar=index=>{const i=index*4;return Math.abs(data[i]-target[0])+Math.abs(data[i+1]-target[1])+Math.abs(data[i+2]-target[2])+Math.abs(data[i+3]-target[3])<=tolerance;};while(head<tail){const index=queue[head++],x=index%width,y=(index/width)|0;const neighbors=[];if(x>0)neighbors.push(index-1);if(x+1<width)neighbors.push(index+1);if(y>0)neighbors.push(index-width);if(y+1<height)neighbors.push(index+width);for(const next of neighbors)if(!selectedMask[next]&&similar(next)){selectedMask[next]=1;queue[tail++]=next;}}
@@ -2693,6 +2725,7 @@ async function setCloneSource(point) {
   drawOverlay();
   return true;}
 function pickColor(p) {
+  if (!currentRenderSource(els.canvas)) { setStatus('Предпросмотр недоступен'); return; }
   const ctx=els.canvas.getContext('2d', { alpha:true });
   const x=clamp(Math.floor(p.x),0,Math.max(0,doc.width-1));
   const y=clamp(Math.floor(p.y),0,Math.max(0,doc.height-1));

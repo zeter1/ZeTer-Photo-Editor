@@ -69,7 +69,11 @@ export function syncTextPreviewCanvas(draft, {
   windowTarget = globalThis.window,
 } = {}) {
   const canvas = draft?.previewCanvas;
-  if (!draft || draft.document !== documentValue || !canvas?.isConnected || !sourceCanvas) return false;
+  if (!draft || draft.document !== documentValue || !canvas?.isConnected) return false;
+  if (!sourceCanvas) {
+    canvas.width = canvas.width;
+    return false;
+  }
   const pixelRatio = Number(windowTarget?.devicePixelRatio) || 1;
   const scale = Number(zoom) || 1;
   const width = Math.max(1, Math.round(canvas.clientWidth * pixelRatio));
