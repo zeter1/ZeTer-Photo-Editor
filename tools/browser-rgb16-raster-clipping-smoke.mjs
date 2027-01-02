@@ -639,6 +639,17 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
   const sample=canvas=>Array.from(canvas.getContext('2d').getImageData(0,0,2,2).data);
   const gate={clear,NativeImage,next,open,ownerName:old.name,groupLabel:'↳ '+group.name,armed:!currentOwner,lastBuffer:null,buffer:null,image:null,stack:null,released:false,beforeNext:null,statuses:[],observer:null};
   capture.gate=gate;
+  if(consumerTools){
+   // Matching pixels can belong to the previous owner until the queued render publishes.
+   const draw=ctxProto.drawImage;
+   gate.ownerFramePublished=false;
+   ctxProto.drawImage=function(...args){
+    const result=draw.apply(this,args);
+    if(this.canvas===document.querySelector("#editorCanvas")&&document.querySelector("#documentTitle")?.textContent===gate.ownerName&&String(new Error().stack).includes("drainRenderQueue"))gate.ownerFramePublished=true;
+    return result;
+   };
+   gate.restoreOwnerFrameObserver=()=>{ctxProto.drawImage=draw;};
+  }
   const readStatusRecords=records=>{for(const record of records)for(const node of record.addedNodes)gate.statuses.push(node.textContent);};
   gate.observer=new MutationObserver(readStatusRecords);gate.observer.observe(status,{childList:true});
   gate.flushStatus=()=>readStatusRecords(gate.observer.takeRecords());
@@ -670,7 +681,7 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
    await waitFor('hidden clipped group has valid red frame before reveal',()=>run(words=>{
     const g=window.__rgb16RecoveryCapture.gate,c=document.querySelector('#editorCanvas');
     const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent===window.__rgb16RecoveryCapture.gate.groupLabel);
-    return document.querySelector('#documentTitle')?.textContent===window.__rgb16RecoveryCapture.gate.ownerName&&row?.classList.contains('group-hidden')&&!g.image&&c.width===2&&c.height===2&&JSON.stringify(Array.from(c.getContext('2d').getImageData(0,0,2,2).data))===JSON.stringify(words);
+    return document.querySelector('#documentTitle')?.textContent===window.__rgb16RecoveryCapture.gate.ownerName&&row?.classList.contains('group-hidden')&&(!g.restoreOwnerFrameObserver||g.ownerFramePublished)&&!g.image&&c.width===2&&c.height===2&&JSON.stringify(Array.from(c.getContext('2d').getImageData(0,0,2,2).data))===JSON.stringify(words);
    },red),16000);
    if(consumerTools)await verifyRgb16PixelConsumers(client,{evaluate,assert},'valid before pending');
    if(blendingTools)await verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},'valid before pending',true);
@@ -901,7 +912,7 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
  }finally{
   await run(()=>{
    const capture=window.__rgb16RecoveryCapture,g=capture?.gate;if(!g)return true;
-   g.restoreOverlayObserver?.();CanvasRenderingContext2D.prototype.clearRect=g.clear;window.Image=g.NativeImage;g.observer?.disconnect();
+   g.restoreOwnerFrameObserver?.();g.restoreOverlayObserver?.();CanvasRenderingContext2D.prototype.clearRect=g.clear;window.Image=g.NativeImage;g.observer?.disconnect();
    if(g.image&&!g.released){g.released=true;g.image.dispatchEvent(new Event('error'));}
    capture.expectedPhase=null;delete capture.gate;return true;
   });
