@@ -1,4 +1,4 @@
-import { verifyNativeRgb16RasterClippingUi, verifyNativeRgb16GroupBaseClippingUi, verifyUnavailableClippedGroupRecoveryUi } from './browser-rgb16-raster-clipping-smoke.mjs';
+import { verifyNativeRgb16RasterClippingUi, verifyNativeRgb16GroupBaseClippingUi, verifyNativeRgb16ClippedGroupUi, verifyUnavailableClippedGroupRecoveryUi } from './browser-rgb16-raster-clipping-smoke.mjs';
 import { verifyRgb16IndependentGroupsUi } from './browser-rgb16-independent-groups-smoke.mjs';
 import { verifyRgb16NestedRasterBlendUi } from './browser-rgb16-nested-raster-blend-smoke.mjs';
 import { verifyRgb16GroupModesUi } from './browser-rgb16-group-modes-smoke.mjs';
@@ -13,6 +13,7 @@ import { verifyRgb16LuminosityUi } from './browser-rgb16-luminosity-smoke.mjs';
 // masked Pass Through folder over translucent blue. Every pixel has an oracle.
 export async function verifyClippedRasterStack(client, harness) {
   if(process.env.ZPE_RGB16_CLIPPED_GROUP_RECOVERY_ONLY==='1'){await verifyUnavailableClippedGroupRecoveryUi(client,harness);return;}
+  if(process.env.ZPE_RGB16_CLIPPED_GROUP_ENTRY_ONLY==='1'){await verifyNativeRgb16ClippedGroupUi(client,harness);return;}
   if(process.env.ZPE_RGB16_GROUP_BASE_CLIPPING_ONLY==='1'){await verifyNativeRgb16GroupBaseClippingUi(client,harness);return;}
   if(process.env.ZPE_RGB16_RASTER_CLIPPING_ONLY==='1'){await verifyNativeRgb16RasterClippingUi(client,harness);return;}
   if(process.env.ZPE_RGB16_INDEPENDENT_GROUPS_ONLY==='1'){await verifyRgb16IndependentGroupsUi(client,harness);return;}
@@ -33,6 +34,7 @@ export async function verifyClippedRasterStack(client, harness) {
   await verifyRgb16IndependentGroupsUi(client,harness);
   await verifyNativeRgb16RasterClippingUi(client,harness);
   await verifyNativeRgb16GroupBaseClippingUi(client,harness);
+  await verifyNativeRgb16ClippedGroupUi(client,harness);
   await verifyUnavailableClippedGroupRecoveryUi(client,harness);
   for (const alpha of [128,255,0]) {
     await verifyCase(client,harness,'screen',alpha,true,{kind:'invert'},'source-over','luminosity');
