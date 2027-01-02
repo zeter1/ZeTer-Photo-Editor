@@ -195,6 +195,7 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
   console.log('RGB16 clipped group current-owner unavailable preview, Properties and History recovery PASS');
   await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert},true);
   await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert},true,true);
+  await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert},true,false,true);
   await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert});
  }finally{
   await run(()=>{const state=window.__rgb16RecoveryCapture;if(state){console.error=state.consoleError;URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16RecoveryCapture;}return true;});
@@ -206,13 +207,13 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
 // Hold only the unique fixture image, then deliver its error after the actual
 // project-open transaction has installed a different document. No sliced
 // source, synthetic queue, or production test hook is used.
-async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert},currentOwner=false,consumerTools=false){
+async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert},currentOwner=false,consumerTools=false,blendingTools=false){
  const run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
  const red=Array.from({length:4},()=>[255,0,0,255]).flat();
  const marker=Array.from({length:4},()=>[13,47,83,255]).flat();
  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  try{
- assert(await run(async (currentOwner,consumerTools)=>{
+ assert(await run(async (currentOwner,consumerTools,blendingTools)=>{
   const capture=window.__rgb16RecoveryCapture;
   const saved=capture.downloads.find(d=>d.name.toLowerCase().endsWith('.zpe'));
   if(!saved||capture.expectedPhase!==null)return false;
@@ -221,9 +222,9 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
   const group=old.groups.find(g=>g.name==='Recovery group'),nextGroup=next.groups.find(g=>g.name==='Recovery group');
   if(!group||!nextGroup)return false;
   const mask=document.createElement('canvas');mask.width=2;mask.height=2;
-  const maskCtx=mask.getContext('2d');maskCtx.fillStyle=consumerTools?'rgb(223,219,211)':currentOwner?'rgb(239,233,229)':'rgb(251,249,247)';maskCtx.fillRect(0,0,2,2);
+  const maskCtx=mask.getContext('2d');maskCtx.fillStyle=blendingTools?'rgb(207,203,199)':consumerTools?'rgb(223,219,211)':currentOwner?'rgb(239,233,229)':'rgb(251,249,247)';maskCtx.fillRect(0,0,2,2);
   const target=mask.toDataURL();
-  old.name=consumerTools?'Recovery pixel consumer owner':'Recovery deferred owner';group.name=consumerTools?'Recovery pixel consumer group':'Recovery deferred group';
+  old.name=blendingTools?'Recovery blending owner':consumerTools?'Recovery pixel consumer owner':'Recovery deferred owner';group.name=blendingTools?'Recovery blending group':consumerTools?'Recovery pixel consumer group':'Recovery deferred group';
   group.clipping=true;group.blendMode='source-over';if(currentOwner)group.visible=false;group.mask={enabled:true,dataUrl:target,density:1,feather:0,linked:true};
   next.name='Recovery next owner';nextGroup.name='Recovery next group';nextGroup.visible=false;
   const open=(project,name)=>{
@@ -264,7 +265,7 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
   GatedImage.prototype=NativeImage.prototype;Object.setPrototypeOf(GatedImage,NativeImage);
   window.Image=GatedImage;
   open(old,consumerTools?'recovery-pixel-consumer-owner.zpe':'recovery-deferred-owner.zpe');return true;
- },currentOwner,consumerTools),'install unique mask decode gate and open owner through actual project input');
+ },currentOwner,consumerTools,blendingTools),'install unique mask decode gate and open owner through actual project input');
   if(currentOwner){
    await waitFor('hidden clipped group has valid red frame before reveal',()=>run(words=>{
     const g=window.__rgb16RecoveryCapture.gate,c=document.querySelector('#editorCanvas');
@@ -272,6 +273,7 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
     return document.querySelector('#documentTitle')?.textContent===window.__rgb16RecoveryCapture.gate.ownerName&&row?.classList.contains('group-hidden')&&!g.image&&c.width===2&&c.height===2&&JSON.stringify(Array.from(c.getContext('2d').getImageData(0,0,2,2).data))===JSON.stringify(words);
    },red),16000);
    if(consumerTools)await verifyRgb16PixelConsumers(client,{evaluate,assert},'valid before pending');
+   if(blendingTools)await verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},'valid before pending',true);
    assert(await run(()=>{
     const g=window.__rgb16RecoveryCapture.gate;
     const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent===window.__rgb16RecoveryCapture.gate.groupLabel);
@@ -287,7 +289,8 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
   }),16000);
   if(currentOwner){
    if(consumerTools)await verifyRgb16PixelConsumers(client,{evaluate,assert},'pending');
-   const marked=await run(words=>{
+   if(blendingTools)await verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},'pending');
+   const marked=await run((words,blendingTools)=>{
     const capture=window.__rgb16RecoveryCapture,g=capture.gate;
     const visible=document.querySelector('#editorCanvas'),overlay=document.querySelector('#overlayCanvas');
     const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent===window.__rgb16RecoveryCapture.gate.groupLabel);
@@ -296,9 +299,11 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
     // Test-only sentinels in the scratch and overlay; leave the real visible frame intact.
     for(const c of [g.buffer,overlay]){const ctx=c.getContext('2d'),image=ctx.createImageData(2,2);image.data.set(words);ctx.putImageData(image,0,0);}
     const observed={scratch:sample(g.buffer),overlay:sample(overlay),visible:sample(visible)};
+    if(blendingTools){const c=document.querySelector('.blending-canvas-preview canvas');if(!c)return null;const ctx=c.getContext('2d');ctx.fillStyle='#0d2f53';ctx.fillRect(0,0,c.width,c.height);observed.modal=Array.from(ctx.getImageData(0,0,1,1).data);}
     g.errorLogStart=capture.expectedErrors.length;capture.expectedPhase='current-mask';g.released=true;g.image.dispatchEvent(new Event('error'));
     return observed;
-   },marker);
+   },marker,blendingTools);
+   if(blendingTools)assert(equal(marked?.modal,[13,47,83,255]),'nonempty stale modal sentinel before actual error');
    assert(marked&&equal(marked.scratch,marker)&&equal(marked.overlay,marker)&&equal(marked.visible,red),'current owner must have nonempty scratch, overlay and real visible frame before failure');
    await waitFor('current mask failure clears all three surfaces',()=>run(()=>{
     const capture=window.__rgb16RecoveryCapture,g=capture.gate;
@@ -310,12 +315,14 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
    const logged=await run(()=>{const capture=window.__rgb16RecoveryCapture,g=capture.gate;return capture.expectedErrors.slice(g.errorLogStart);});
    assert(equal(logged,['current-mask']),'actual current native mask error was logged for this fixture; actual='+JSON.stringify(logged));
    if(consumerTools)await verifyRgb16PixelConsumers(client,{evaluate,assert},'failed');
-   assert(await run(()=>{
+   if(blendingTools)await verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},'failed');
+   assert(await run(blendingTools=>{
     const capture=window.__rgb16RecoveryCapture;
+    if(blendingTools){const cancel=document.querySelector('.blending-modal [data-cancel]');if(!cancel)return false;cancel.click();}
     const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent===window.__rgb16RecoveryCapture.gate.groupLabel);
     const eye=row?.querySelector('.layer-group-eye');if(!row||row.classList.contains('group-hidden')||!eye||eye.disabled)return false;
     capture.expectedPhase=null;eye.click();return true;
-   }),'hide failed group through actual visibility control without replacing owner');
+   },blendingTools),'hide failed group through actual visibility control without replacing owner');
    // Separate pixel/topology recovery from the status assertion for precise diagnostics.
    const recovered=await waitFor('same owner recovers correct red frame and retains clipping metadata',()=>run(words=>{
     const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent===window.__rgb16RecoveryCapture.gate.groupLabel);
@@ -327,6 +334,9 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
     assert(recovered.status==='Предпросмотр недоступен','successful render must preserve newer consumer status; actual='+JSON.stringify(recovered.status));
     await verifyRgb16PixelConsumers(client,{evaluate,assert},'valid after recovery');
     console.log('RGB16 pending and failed pixel consumers: eyedropper, wand, no History mutation, valid recovery and newer status PASS');
+   }else if(blendingTools){
+    await verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},'valid after recovery',true);
+    console.log('RGB16 blending modal: valid background, pending blank, failure clears stale modal pixels, valid recovery PASS');
    }else{
     assert(recovered.status==='Предпросмотр восстановлен','same-owner successful render must replace only its stale error status; actual='+JSON.stringify(recovered.status));
     console.log('RGB16 current-owner deferred mask error clears scratch, visible and overlay; same-owner visibility recovery PASS');
@@ -432,4 +442,26 @@ async function verifyRgb16PixelConsumers(client,{evaluate,assert},phase){
  for(const observed of [picked,selected]){
   assert(observed.title===before.title&&observed.history===before.history&&observed.layers===before.layers&&JSON.stringify(observed.visible)===JSON.stringify(before.visible),phase+' consumer must not mutate document/history/frame');
  }
+}
+
+// Actual layer context menu and production blending preview canvas.
+async function verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},phase,close=false){
+ const run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
+ const available=phase.startsWith('valid');
+ if(phase!=='failed')assert(await run(()=>{
+  const row=[...document.querySelectorAll('.layer-row')].find(x=>x.textContent.includes('Recovery base'));
+  if(!row)return false;
+  row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:30,clientY:30}));
+  const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('\u041f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u043d\u0430\u043b\u043e\u0436\u0435\u043d\u0438\u044f'));
+  if(!action||action.disabled)return false;action.click();return true;
+ }),phase+' actual blending context menu');
+ await waitFor(phase+' actual blending preview pixels',()=>run(available=>{
+  const c=document.querySelector('.blending-modal .blending-canvas-preview canvas');
+  if(document.querySelector('#documentTitle')?.textContent!=='Recovery blending owner'||!c||c.width<2||c.height<2)return false;
+  const ctx=c.getContext('2d'),pixels=ctx.getImageData(0,0,c.width,c.height).data;
+  if(!available)return pixels.every(v=>v===0);
+  const center=ctx.getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data;
+  return center[0]===255&&center[1]===0&&center[2]===0&&center[3]===255;
+ },available),12000);
+ if(close)assert(await run(()=>{const cancel=document.querySelector('.blending-modal [data-cancel]');if(!cancel)return false;cancel.click();return !document.querySelector('.blending-modal');}),phase+' actual blending cancel');
 }
