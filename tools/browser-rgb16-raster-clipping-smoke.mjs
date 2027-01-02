@@ -197,6 +197,280 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
   await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert},true,true);
   await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert},true,false,true);
   await verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert});
+  assert(await run(()=>{const b=document.querySelector('[data-tool="text"]');if(!b||b.disabled)return false;b.click();return b.classList.contains('active');}),'positive activate text');
+  const textPoint=await run(()=>{const c=document.querySelector('#overlayCanvas'),r=c.getBoundingClientRect();const x=r.left+r.width/4,y=r.top+r.height/4;return document.elementFromPoint(x,y)===c?{x,y}:null;});
+  assert(textPoint,'positive actual text pointer target');
+  for(const type of ['mousePressed','mouseReleased'])await client.send('Input.dispatchMouseEvent',{type,x:textPoint.x,y:textPoint.y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+  await waitFor('supported actual text preview contains red background',()=>run(()=>{
+   const c=document.querySelector('.text-modal .text-preview canvas');if(!c)return false;
+   const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+   for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===0&&d[i+2]===0&&d[i+3]===255)return true;
+   return false;
+  }),16000);
+  assert(await run(()=>{const b=document.querySelector('.text-modal [data-cancel]');if(!b)return false;b.click();return !document.querySelector('.text-modal');}),'positive actual text cancel');
+  console.log('TEXT_DRAFT_POSITIVE actual supported modal red background PASS');
+  // A real project read can complete while a text dialog is open.
+  // Hold only the real FileReader load callback for this unique file.
+  try{
+   assert(await run(async()=>{
+    const capture=window.__rgb16RecoveryCapture;
+    const saved=capture.downloads.find(d=>d.name.toLowerCase().endsWith('.zpe'));
+    const next=JSON.parse(await saved.blob.text());
+    next.name='Recovery text replacement owner';
+    next.groups[0].name='Recovery text replacement group';
+    const native=FileReader.prototype.readAsText;
+    const gate={native,next,ready:false,release:null,restored:false};
+    capture.textOwnerGate=gate;
+    FileReader.prototype.readAsText=function(file,...args){
+     if(file.name==='text-replacement-unique.zpe'){
+      const actual=this.onload;
+      this.onload=function(event){gate.ready=true;gate.release=()=>actual.call(this,event);};
+     }
+     return native.call(this,file,...args);
+    };
+    const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(next)],'text-replacement-unique.zpe',{type:'application/json'}));
+    const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+   }),'start actual async ZPE replacement');
+   await waitFor('actual project FileReader held before publication',()=>run(()=>window.__rgb16RecoveryCapture.textOwnerGate?.ready&&document.querySelector('#documentTitle')?.textContent==='Recovery next owner'),16000);
+   const p=await run(()=>{const c=document.querySelector('#overlayCanvas'),r=c.getBoundingClientRect();const x=r.left+r.width/4,y=r.top+r.height/4;return document.elementFromPoint(x,y)===c?{x,y}:null;});
+   assert(p,'actual old owner text pointer target');
+   for(const type of ['mousePressed','mouseReleased'])await client.send('Input.dispatchMouseEvent',{type,x:p.x,y:p.y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+   await waitFor('old owner text modal has real red background',()=>run(()=>{
+    const c=document.querySelector('.text-modal .text-preview canvas');if(!c)return false;
+    const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+    for(let i=0;i<d.length;i+=4)if(d[i]===255&&d[i+1]===0&&d[i+2]===0&&d[i+3]===255)return true;
+    return false;
+   }),16000);
+   assert(await run(()=>{const g=window.__rgb16RecoveryCapture.textOwnerGate;g.modal=document.querySelector('.text-modal');g.errorStart=window.__rgb16RecoveryCapture.expectedErrors.length;FileReader.prototype.readAsText=g.native;g.restored=true;g.release();g.release=null;return true;}),'release actual FileReader callback while text modal open');
+   await waitFor('replacement owner green frame while original modal still open',async()=>equal(await sample(),green)&&await run(()=>{
+    const g=window.__rgb16RecoveryCapture.textOwnerGate;
+    return g.modal.isConnected&&document.querySelector('.text-modal')===g.modal&&document.querySelector('#documentTitle')?.textContent===g.next.name&&document.querySelector('#statusText')?.textContent==='\u041f\u0440\u043e\u0435\u043a\u0442 \u043e\u0442\u043a\u0440\u044b\u0442';
+   }),16000);
+
+   // Capture the canonical state immediately after actual open, before stale input.
+   const beforeStart=await run(()=>window.__rgb16RecoveryCapture.downloads.length);
+   assert(await run(()=>{document.querySelector('[data-menu="file"]').click();const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043f\u0440\u043e\u0435\u043a\u0442'));if(!action||action.disabled)return false;action.click();return true;}),'actual canonical replacement owner save before stale input');
+   const canonical=await waitFor('fresh canonical replacement owner snapshot before stale input',()=>run(async start=>{const c=window.__rgb16RecoveryCapture;const items=c.downloads.slice(start).filter(d=>d.name.toLowerCase().endsWith('.zpe'));return items.length===1?{actual:JSON.parse(await items[0].blob.text()),expected:c.textOwnerGate.next}:null;},beforeStart),12000);
+   assert(canonical.actual.name===canonical.expected.name&&canonical.actual.layers.length===2&&canonical.actual.groups.length===1&&canonical.actual.groups[0].name==='Recovery text replacement group'&&canonical.actual.groups[0].visible&&!canonical.actual.groups[0].clipping,'actual canonical replacement owner topology');
+   for(const [name,rgba] of [['Recovery base',[65535,0,0,65535]],['Recovery top',[0,65535,0,65535]]]){
+    const layer=canonical.actual.layers.find(l=>l.name===name);
+    assert(layer?.highDepthSource&&equal([...deserializePixelBufferSource(layer.highDepthSource).data],Array.from({length:4},()=>rgba).flat()),'replacement owner exact native words '+name);
+   }
+   const fieldDiff=(a,b)=>Object.keys({...a,...b}).filter(k=>!equal(a[k],b[k]));
+   console.log('TEXT_OWNER_OPEN_NORMALIZATION '+JSON.stringify({layers:canonical.actual.layers.map((l,i)=>({name:l.name,fields:fieldDiff(l,canonical.expected.layers[i])})),groups:canonical.actual.groups.map((g,i)=>({name:g.name,fields:fieldDiff(g,canonical.expected.groups[i])}))}));
+   const before=await run(()=>({history:document.querySelector('#historyList')?.textContent,layers:document.querySelector('#layersList')?.textContent,status:document.querySelector('#statusText')?.textContent}));
+   assert(await run(()=>{const g=window.__rgb16RecoveryCapture.textOwnerGate,f=g.modal.querySelector('textarea'),b=g.modal.querySelector('button[type="submit"]');if(!f||!b||b.disabled)return false;f.value='stale owner text must not apply';f.dispatchEvent(new Event('input',{bubbles:true}));b.click();return b.disabled;}),'actual stale text input and submit reached handler');
+   await waitFor('stale text submit refused by owner guard',()=>run(()=>{const g=window.__rgb16RecoveryCapture.textOwnerGate;return g.modal.isConnected&&!g.modal.querySelector('button[type="submit"]').disabled;}),16000);
+   assert(equal(await sample(),green),'stale draft cannot replace current owner green pixels');
+   assert(equal(before,await run(()=>({history:document.querySelector('#historyList')?.textContent,layers:document.querySelector('#layersList')?.textContent,status:document.querySelector('#statusText')?.textContent}))),'stale submit preserves replacement owner History, layers and status');
+   assert(await run(()=>{const g=window.__rgb16RecoveryCapture.textOwnerGate;g.modal.querySelector('[data-cancel]').click();return !g.modal.isConnected;}),'actual stale modal cancel');
+   const start=await run(()=>window.__rgb16RecoveryCapture.downloads.length);
+   assert(await run(()=>{document.querySelector('[data-menu="file"]').click();const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043f\u0440\u043e\u0435\u043a\u0442'));if(!action||action.disabled)return false;action.click();return true;}),'actual replacement owner ZPE save');
+   const saved=await waitFor('replacement owner fresh saved state',()=>run(async start=>{const c=window.__rgb16RecoveryCapture;const items=c.downloads.slice(start).filter(d=>d.name.toLowerCase().endsWith('.zpe'));return items.length===1?{actual:JSON.parse(await items[0].blob.text()),expected:c.textOwnerGate.next,errors:c.expectedErrors.slice(c.textOwnerGate.errorStart)}:null;},start),12000);
+   assert(saved.actual.name===canonical.actual.name&&equal(saved.actual.layers,canonical.actual.layers)&&equal(saved.actual.groups,canonical.actual.groups),'stale submit preserves complete replacement owner native layers and groups');
+   assert(equal(saved.errors,[])&&equal(await sample(),green),'replacement owner remains valid without stale errors');
+   console.log('TEXT_DRAFT_OWNER actual delayed ZPE replacement refuses stale submit and preserves native state PASS');
+  }finally{
+   await run(()=>{const c=window.__rgb16RecoveryCapture,g=c?.textOwnerGate;if(g){if(!g.restored)FileReader.prototype.readAsText=g.native;if(g.release)g.release();if(g.modal?.isConnected)g.modal.querySelector('[data-cancel]')?.click();delete c.textOwnerGate;}return true;});
+  }
+
+  // Adjustment Select & Mask consumes the published composite, unlike raster.
+  const maskMenu=async (menu,label)=>assert(await run((menu,label)=>{const b=document.querySelector('[data-menu="'+menu+'"]');if(!b)return false;b.click();const a=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes(label));if(!a||a.disabled)return false;a.click();return true;},menu,label),'actual menu '+label);
+  const maskSave=async label=>{
+   const start=await run(()=>window.__rgb16RecoveryCapture.downloads.length);
+   await maskMenu('file','\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043f\u0440\u043e\u0435\u043a\u0442');
+   return waitFor('fresh mask ZPE '+label,()=>run(async start=>{const ds=window.__rgb16RecoveryCapture.downloads.slice(start).filter(d=>d.name.toLowerCase().endsWith('.zpe'));return ds.length===1?JSON.parse(await ds[0].blob.text()):null;},start),12000);
+  };
+  const maskCancel=async()=>assert(await run(()=>{const b=document.querySelector('.selection-refine-modal [data-cancel]');if(!b)return false;b.click();return !document.querySelector('.selection-refine-modal');}),'actual Select & Mask cancel');
+  const selectAll=()=>maskMenu('select','\u0412\u044b\u0434\u0435\u043b\u0438\u0442\u044c \u0432\u0441\u0451');
+  const openMask=()=>maskMenu('select','\u0423\u0442\u043e\u0447\u043d\u0438\u0442\u044c \u0432\u044b\u0434\u0435\u043b\u0435\u043d\u0438\u0435');
+  await maskMenu('layer','\u041d\u043e\u0432\u044b\u0439 \u043a\u043e\u0440\u0440\u0435\u043a\u0442\u0438\u0440\u0443\u044e\u0449\u0438\u0439 \u0441\u043b\u043e\u0439');
+  assert(await run(()=>{const f=document.querySelector('.modal[aria-label="\u041d\u043e\u0432\u044b\u0439 \u043a\u043e\u0440\u0440\u0435\u043a\u0442\u0438\u0440\u0443\u044e\u0449\u0438\u0439 \u0441\u043b\u043e\u0439"]');if(!f||f.elements.kind.value!=='levels')return false;f.querySelector('button[type="submit"]').click();return true;}),'actual neutral adjustment create');
+  await waitFor('neutral adjustment committed on supported document',async()=>equal(await sample(),green)&&await run(()=>!document.querySelector('.modal')&&document.querySelector('#statusText')?.textContent.includes('\u041d\u0435\u0440\u0430\u0437\u0440\u0443\u0448\u0430\u044e\u0449\u0430\u044f \u043a\u043e\u0440\u0440\u0435\u043a\u0446\u0438\u044f')),16000);
+  const supportedAdjustment=await maskSave('supported adjustment');
+  assert(supportedAdjustment.layers.length===3&&supportedAdjustment.layers.filter(l=>l.type==='adjustment').length===1&&!supportedAdjustment.groups[0].clipping,'supported adjustment fixture');
+  await selectAll();
+  await openMask();
+  await waitFor('supported adjustment real mask preview ready',()=>run(()=>{const c=document.querySelector('.selection-refine-modal .selection-refine-preview canvas');return c?.width===4&&c.height===4;}),16000);
+  assert(await run(()=>{const f=document.querySelector('.selection-refine-modal');if(!f)return false;f.elements.smooth.value='0';f.elements.feather.value='0';f.elements.viewMode.value='black';f.elements.viewMode.dispatchEvent(new Event('change',{bubbles:true}));return true;}),'actual adjustment mask view options');
+  await waitFor('supported adjustment mask uses exact green composite',()=>run(()=>{const c=document.querySelector('.selection-refine-modal .selection-refine-preview canvas');return c&&Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data).join(',')===Array.from({length:16},()=>[0,255,0,255]).flat().join(',');}),16000);
+  await maskCancel();
+  const afterMaskCancel=await maskSave('supported adjustment cancel');
+  assert(equal(afterMaskCancel.layers,supportedAdjustment.layers)&&equal(afterMaskCancel.groups,supportedAdjustment.groups),'supported adjustment mask cancel preserves complete saved state');
+  const invalidAdjustment=structuredClone(afterMaskCancel);
+  invalidAdjustment.name='Recovery Select Mask unavailable owner';
+  invalidAdjustment.groups[0].clipping=true;
+  const maskErrorStart=await run(()=>window.__rgb16RecoveryCapture.expectedErrors.length);
+  let unavailableAdjustment;
+  try{
+   assert(await run(project=>{
+    const cap=window.__rgb16RecoveryCapture,native=FileReader.prototype.readAsText;
+    const gate={native,ready:false,release:null,restored:false};cap.maskOwnerGate=gate;
+    FileReader.prototype.readAsText=function(file,...args){
+     if(file.name==='adjustment-mask-unavailable.zpe'){const actual=this.onload;this.onload=function(event){gate.ready=true;gate.release=()=>actual.call(this,event);};}
+     return native.call(this,file,...args);
+    };
+    const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(project)],'adjustment-mask-unavailable.zpe',{type:'application/json'}));const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+   },invalidAdjustment),'actual delayed adjustment owner ZPE open');
+   await waitFor('native adjustment FileReader held before publication',()=>run(()=>window.__rgb16RecoveryCapture.maskOwnerGate?.ready),16000);
+   await openMask();
+   await waitFor('old owner adjustment mask preview ready',()=>run(()=>{const c=document.querySelector('.selection-refine-modal .selection-refine-preview canvas');return c?.width===4&&c.height===4;}),16000);
+   assert(await run(()=>{const f=document.querySelector('.selection-refine-modal');f.elements.smooth.value='0';f.elements.feather.value='0';f.elements.viewMode.value='black';f.elements.viewMode.dispatchEvent(new Event('change',{bubbles:true}));return true;}),'old owner actual mask view');
+   await waitFor('old owner adjustment mask green before replacement',()=>run(()=>{const c=document.querySelector('.selection-refine-modal .selection-refine-preview canvas');return c&&Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data).join(',')===Array.from({length:16},()=>[0,255,0,255]).flat().join(',');}),16000);
+   assert(await run(()=>{const cap=window.__rgb16RecoveryCapture,g=cap.maskOwnerGate;g.modal=document.querySelector('.selection-refine-modal');FileReader.prototype.readAsText=g.native;g.restored=true;cap.expectedPhase='adjustment-mask-open';g.release();g.release=null;return true;}),'release actual FileReader with adjustment mask modal open');
+  await waitFor('actual unsupported adjustment owner no published pixels',async()=>equal(await sample(),Array(16).fill(0))&&await run(()=>document.querySelector('#documentTitle')?.textContent==='Recovery Select Mask unavailable owner'&&window.__rgb16RecoveryCapture.expectedErrors.includes('adjustment-mask-open')),16000);
+  assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),maskErrorStart),['adjustment-mask-open']),'exact adjustment open error delta');
+  unavailableAdjustment=await maskSave('unavailable adjustment before');
+  const adjust=unavailableAdjustment.layers.find(l=>l.type==='adjustment');
+  assert(adjust&&unavailableAdjustment.groups[0].clipping,'actual unsupported adjustment canonical fixture');
+   assert(await run(()=>{const g=window.__rgb16RecoveryCapture.maskOwnerGate;return g.modal.isConnected&&document.querySelector('.selection-refine-modal')===g.modal;}),'old adjustment modal remains connected after owner replacement');
+   const maskState=await run(()=>({history:document.querySelector('#historyList')?.textContent,layers:document.querySelector('#layersList')?.textContent,status:document.querySelector('#statusText')?.textContent}));
+   assert(await run(()=>{const g=window.__rgb16RecoveryCapture.maskOwnerGate,f=g.modal,b=f.querySelector('button[type="submit"]');if(!b||b.disabled)return false;f.elements.viewMode.value='mask';f.elements.viewMode.dispatchEvent(new Event('change',{bubbles:true}));b.click();return b.disabled;}),'actual stale adjustment mask input and submit');
+   await waitFor('stale adjustment mask submit refused',()=>run(()=>{const g=window.__rgb16RecoveryCapture.maskOwnerGate;return g.modal.isConnected&&!g.modal.querySelector('button[type="submit"]').disabled;}),16000);
+   assert(equal(maskState,await run(()=>({history:document.querySelector('#historyList')?.textContent,layers:document.querySelector('#layersList')?.textContent,status:document.querySelector('#statusText')?.textContent})))&&equal(await sample(),Array(16).fill(0)),'stale adjustment mask preserves replacement state');
+   const oldMaskPixels=await run(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const c=window.__rgb16RecoveryCapture.maskOwnerGate.modal.querySelector('canvas');return Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data);});
+   assert(equal(oldMaskPixels,Array.from({length:16},()=>[0,255,0,255]).flat()),'stale mask change must not redraw old-owner preview');
+   await maskCancel();
+   const afterStaleMask=await maskSave('replacement after stale adjustment mask');
+   assert(equal(afterStaleMask.layers,unavailableAdjustment.layers)&&equal(afterStaleMask.groups,unavailableAdjustment.groups),'stale adjustment submit preserves complete replacement layers/groups');
+   console.log('RGB16_SELECT_MASK_OWNER actual delayed ZPE replacement refuses stale adjustment submit PASS');
+  }finally{
+   await run(()=>{const cap=window.__rgb16RecoveryCapture,g=cap?.maskOwnerGate;if(g){if(!g.restored)FileReader.prototype.readAsText=g.native;if(g.release)g.release();if(g.modal?.isConnected)g.modal.querySelector('[data-cancel]')?.click();delete cap.maskOwnerGate;}return true;});
+  }
+
+  await selectAll();
+  await openMask();
+  const unavailablePreview=await run(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const f=document.querySelector('.selection-refine-modal'),c=f?.querySelector('.selection-refine-preview canvas');if(!c)return null;return {width:c.width,height:c.height,pixels:Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data),status:f.querySelector('.selection-refine-preview small')?.textContent};});
+  assert(unavailablePreview?.width===1&&unavailablePreview.height===1&&equal(unavailablePreview.pixels,[0,0,0,0]),'unavailable adjustment mask does not consume stale composite: '+JSON.stringify(unavailablePreview));
+  await maskCancel();
+  const unavailableAfter=await maskSave('unavailable adjustment after cancel');
+  assert(equal(unavailableAfter.layers,unavailableAdjustment.layers)&&equal(unavailableAfter.groups,unavailableAdjustment.groups),'unavailable adjustment mask cancel preserves complete saved state');
+  assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),maskErrorStart),['adjustment-mask-open']),'no additional adjustment mask errors');
+  console.log('RGB16_SELECT_MASK adjustment supported composite, unavailable source refusal and persisted Cancel PASS');
+  // Raster Select & Mask deliberately uses independent layer rendering even when
+  // the document composite is unavailable.
+  const rasterErrorStart=await run(()=>{const cap=window.__rgb16RecoveryCapture;cap.expectedPhase='raster-mask-select';return cap.expectedErrors.length;});
+  assert(await run(()=>{const row=[...document.querySelectorAll('.layer-row')].find(x=>x.querySelector('.layer-name')?.textContent==='Recovery base');if(!row)return false;row.click();return document.querySelector('.layer-row.selected .layer-name')?.textContent==='Recovery base';}),'actual raster layer selection on unavailable document');
+  await waitFor('raster selection still has unavailable composite',async()=>equal(await sample(),Array(16).fill(0))&&await run(()=>window.__rgb16RecoveryCapture.expectedErrors.includes('raster-mask-select')),16000);
+  await selectAll();
+  await openMask();
+  await waitFor('independent raster mask preview ready',()=>run(()=>{const c=document.querySelector('.selection-refine-modal .selection-refine-preview canvas');return c?.width===4&&c.height===4;}),16000);
+  assert(await run(()=>{const f=document.querySelector('.selection-refine-modal');f.elements.smooth.value='0';f.elements.feather.value='0';f.elements.viewMode.value='black';f.elements.viewMode.dispatchEvent(new Event('change',{bubbles:true}));return true;}),'actual raster mask view options');
+  await waitFor('independent raster mask exact red pixels despite unavailable composite',()=>run(()=>{const c=document.querySelector('.selection-refine-modal .selection-refine-preview canvas');return c&&Array.from(c.getContext('2d').getImageData(0,0,c.width,c.height).data).join(',')===Array.from({length:16},()=>[255,0,0,255]).flat().join(',');}),16000);
+  await maskCancel();
+  const afterRasterMask=await maskSave('unavailable raster mask cancel');
+  assert(equal(afterRasterMask.layers,unavailableAdjustment.layers)&&equal(afterRasterMask.groups,unavailableAdjustment.groups),'independent raster mask cancel preserves complete persisted state');
+  assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),rasterErrorStart),['raster-mask-select']),'exact raster selection error delta');
+  console.log('RGB16_SELECT_MASK_RASTER independent native raster preview remains available PASS');
+  // Actual contrast source (32x32, large enough for the magnetic edge search).
+  const edgeWords=Array.from({length:1024},(_,i)=>i%32<16?[0,0,0,65535]:[65535,65535,65535,65535]).flat();
+  const solidWords=Array.from({length:1024},()=>[65535,0,0,65535]).flat();
+  const contrastBuffer=words=>createPixelBuffer({width:32,height:32,model:'rgb',channels:4,bitsPerChannel:16,colorSpace:'srgb',data:Uint16Array.from(words)});
+  const edgeFixture=encodePsd({width:32,height:32,bitsPerChannel:16,colorMode:3,
+   groups:[{key:'edgeClip',name:'Magnetic diagnostic group',blendMode:'source-over',opacity:1,visible:false,clipping:true}],
+   layers:[{name:'Diagnostic top',groupKey:'edgeClip',x:0,y:0,width:32,height:32,pixelBuffer:contrastBuffer(solidWords),blendMode:'source-over',opacity:1,visible:true},
+    {name:'Diagnostic base',x:0,y:0,width:32,height:32,pixelBuffer:contrastBuffer(edgeWords),blendMode:'source-over',opacity:1,visible:true}],
+   compositePixelBuffer:contrastBuffer(edgeWords)});
+  const contrastSample=()=>run(()=>{const c=document.querySelector('#editorCanvas');return c.width===32&&c.height===32?Array.from(c.getContext('2d').getImageData(0,0,32,32).data):null;});
+  const edgeRgba=edgeWords.map(v=>v/257),redRgba=solidWords.map(v=>v/257);
+  assert(await run(b64=>{const cap=window.__rgb16RecoveryCapture;cap.expectedPhase=null;const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],'magnetic-diagnostic.psd'));const input=document.querySelector('#fileInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;},Buffer.from(edgeFixture).toString('base64')),'actual contrast RGB16 PSD import');
+  await waitFor('contrast 32x32 native frame',async()=>equal(await contrastSample(),edgeRgba)&&await run(()=>document.querySelector('#documentTitle')?.textContent==='magnetic-diagnostic'),16000);
+  const contrastState=await maskSave('contrast baseline');
+  assert(contrastState.groups.length===1&&contrastState.groups[0].clipping&&!contrastState.groups[0].visible,'contrast fixture exact hidden clipped group');
+  for(const [name,words] of [['Diagnostic base',edgeWords],['Diagnostic top',solidWords]]){
+   const l=contrastState.layers.find(l=>l.name===name);
+   assert(l?.highDepthSource&&equal([...deserializePixelBufferSource(l.highDepthSource).data],words),'contrast exact native words '+name);
+  }
+  const realPoint=async(tool,px,py)=>{
+   assert(await run(tool=>{const b=document.querySelector('[data-tool="'+tool+'"]');if(!b||b.disabled)return false;b.click();return b.classList.contains('active');},tool),'activate actual '+tool);
+   const p=await run((px,py)=>{const c=document.querySelector('#overlayCanvas'),r=c.getBoundingClientRect();const x=r.left+r.width*px/32,y=r.top+r.height*py/32;return c.width===32&&c.height===32&&document.elementFromPoint(x,y)===c?{x,y}:null;},px,py);
+   assert(p,'actual 32x32 overlay hit '+tool);
+   for(const type of ['mousePressed','mouseReleased'])await client.send('Input.dispatchMouseEvent',{type,x:p.x,y:p.y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+  };
+  const magnetic=async(available)=>{
+   try{
+    assert(await run(()=>{const cap=window.__rgb16RecoveryCapture;const arc=CanvasRenderingContext2D.prototype.arc;const g={arc,points:[]};cap.magneticDiagnostic=g;
+     CanvasRenderingContext2D.prototype.arc=function(x,y,...args){if(this.canvas===document.querySelector('#overlayCanvas')&&String(new Error().stack).includes('drawMagneticDraft'))g.points.push({x,y});return arc.call(this,x,y,...args);};return true;}),'observe actual magnetic overlay geometry');
+    await realPoint('magnetic',12,16);
+    const points=await run(()=>window.__rgb16RecoveryCapture.magneticDiagnostic.points);
+    assert(points.length>0&&points.every(p=>Math.abs(p.y-16)<0.6&&Math.abs(p.x-(available?15:12))<0.6),'magnetic '+(available?'snaps to contrast edge':'uses raw pointer without composite')+' actual='+JSON.stringify(points));
+    for(const type of ['keyDown','keyUp'])await client.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27,nativeVirtualKeyCode:27});
+    assert(await run(()=>document.querySelector('#statusText')?.textContent.includes('\u043e\u0442\u043c\u0435\u043d\u0435\u043d\u043e')),'actual magnetic Escape cancels draft');
+   }finally{await run(()=>{const cap=window.__rgb16RecoveryCapture,g=cap?.magneticDiagnostic;if(g){CanvasRenderingContext2D.prototype.arc=g.arc;delete cap.magneticDiagnostic;}return true;});}
+  };
+  await magnetic(true);
+  const groupEye=()=>run(()=>{const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent.includes('Magnetic diagnostic group'));const b=row?.querySelector('.layer-group-eye');if(!b||b.disabled)return false;b.click();return true;});
+  // Fail only after the actual render queue has published the new frame.
+  const diagnosticMessage='RGB16 unique post-publication overlay diagnostic';
+  try{
+   assert(await run(message=>{const cap=window.__rgb16RecoveryCapture,clear=CanvasRenderingContext2D.prototype.clearRect,previous=console.error;
+    const g={clear,previous,fires:0,errors:0};cap.overlayDiagnostic=g;
+    console.error=function(...args){const e=args[0];if(args.length===1&&e instanceof Error&&e.message===message&&String(e.stack).includes('drainRenderQueue')&&String(e.stack).includes('drawOverlay')){g.errors++;return;}return previous.apply(this,args);};
+    CanvasRenderingContext2D.prototype.clearRect=function(...args){if(!g.fires&&this.canvas===document.querySelector('#overlayCanvas')&&String(new Error().stack).includes('drainRenderQueue')&&String(new Error().stack).includes('drawOverlay')){g.fires++;throw new Error(message);}return clear.apply(this,args);};return true;},diagnosticMessage),'install scoped overlay fault and strict console filter');
+   assert(await groupEye(),'actual reveal clipped group');
+   await waitFor('published red frame survives actual overlay fault',async()=>equal(await contrastSample(),redRgba)&&await run(message=>{const g=window.__rgb16RecoveryCapture.overlayDiagnostic;return g.fires===1&&g.errors===1&&document.querySelector('#statusText')?.textContent===('\u041e\u0448\u0438\u0431\u043a\u0430 \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f \u043f\u0440\u0435\u0434\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440\u0430: '+message);},diagnosticMessage),16000);
+   assert(await run(()=>{const g=window.__rgb16RecoveryCapture.overlayDiagnostic;CanvasRenderingContext2D.prototype.clearRect=g.clear;const f=document.querySelector('#primaryColor');f.value='#285078';return f.value==='#285078';}),'restore overlay method and set distinct eyedropper sentinel');
+   await realPoint('eyedropper',12,16);
+   assert(await run(()=>document.querySelector('#primaryColor')?.value==='#ff0000')&&equal(await contrastSample(),redRgba),'published source remains usable by actual eyedropper after overlay error');
+   const afterOverlay=await maskSave('after overlay error');
+   const expectedOverlay=structuredClone(contrastState.groups);expectedOverlay[0].visible=true;
+   assert(equal(afterOverlay.layers,contrastState.layers)&&equal(afterOverlay.groups,expectedOverlay),'post-publication diagnostic preserves complete persisted state except intended visibility');
+   assert(await run(()=>window.__rgb16RecoveryCapture.overlayDiagnostic.errors===1),'exact one overlay error');
+  }finally{await run(()=>{const cap=window.__rgb16RecoveryCapture,g=cap?.overlayDiagnostic;if(g){CanvasRenderingContext2D.prototype.clearRect=g.clear;console.error=g.previous;delete cap.overlayDiagnostic;}return true;});}
+  assert(await groupEye(),'actual hide clipped group after diagnostic');
+  await waitFor('next actual native render after overlay diagnostic',async()=>equal(await contrastSample(),edgeRgba),16000);
+  const recoveredContrast=await maskSave('overlay recovery');
+  assert(equal(recoveredContrast.layers,contrastState.layers)&&equal(recoveredContrast.groups,contrastState.groups),'next valid render restores original persisted state');
+  console.log('RGB16_OVERLAY_DIAGNOSTIC actual published frame, eyedropper, persisted state and subsequent render PASS');
+  // Native painting creates a transient raster override until the actual stroke
+  // is persisted. Reject that display-only intermediate without losing RGB16.
+  assert(await run(()=>{const row=[...document.querySelectorAll('.layer-row')].find(x=>x.querySelector('.layer-name')?.textContent==='Diagnostic base');if(!row)return false;row.click();return document.querySelector('.layer-row.selected .layer-name')?.textContent==='Diagnostic base';}),'select actual native base for paint');
+  await waitFor('native base selected with intact frame',async()=>equal(await contrastSample(),edgeRgba),16000);
+  const prePaint=await maskSave('native brush baseline');
+  assert(equal(prePaint.layers,recoveredContrast.layers)&&equal(prePaint.groups,recoveredContrast.groups),'native brush initial persisted state');
+  const paintErrorStart=await run(()=>{const b=document.querySelector('[data-tool="brush"]');b.click();const size=document.querySelector('#brushSize'),opacity=document.querySelector('#toolOpacity'),color=document.querySelector('#primaryColor');size.value='6';size.dispatchEvent(new Event('input',{bubbles:true}));opacity.value='100';opacity.dispatchEvent(new Event('input',{bubbles:true}));color.value='#00ff00';const cap=window.__rgb16RecoveryCapture;cap.expectedPhase='native-brush-transient';return b.classList.contains('active')?cap.expectedErrors.length:-1;});
+  assert(paintErrorStart>=0,'actual native brush controls');
+  const brushPoint=await run(()=>{const c=document.querySelector('#overlayCanvas'),r=c.getBoundingClientRect();const x=r.left+r.width*12/32,y=r.top+r.height*16/32;return document.elementFromPoint(x,y)===c?{x,y}:null;});
+  assert(brushPoint,'actual native brush overlay hit');
+  let brushReleased=false;
+  try{
+   await client.send('Input.dispatchMouseEvent',{type:'mousePressed',x:brushPoint.x,y:brushPoint.y,button:'left',buttons:1,clickCount:1});
+   await waitFor('actual native brush transient override safely refuses composite',async()=>equal(await contrastSample(),Array(4096).fill(0))&&await run(start=>{const c=window.__rgb16RecoveryCapture;return c.expectedErrors.length===start+1&&c.expectedErrors[start]==='native-brush-transient'&&document.querySelector('#statusText')?.textContent.includes('Clipped group preview requires supported native RGB16 sources');},paintErrorStart),16000);
+   await run(()=>{window.__rgb16RecoveryCapture.expectedPhase=null;return true;});
+   await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:brushPoint.x,y:brushPoint.y,button:'left',buttons:0,clickCount:1});brushReleased=true;
+   await waitFor('actual native brush persists and restores current frame',async()=>{const p=await contrastSample(),i=(16*32+12)*4;return p&&equal(p.slice(i,i+4),[0,255,0,255])&&await run(()=>document.querySelector('#statusText')?.textContent==='\u0413\u043e\u0442\u043e\u0432\u043e');},16000);
+   const painted=await maskSave('native brush committed');
+   const originalBase=prePaint.layers.find(l=>l.name==='Diagnostic base'),paintedBase=painted.layers.find(l=>l.name==='Diagnostic base');
+   assert(paintedBase?.highDepthSource?.bitsPerChannel===16&&paintedBase.highDepthSource.model==='rgb','native brush retains RGB16 source');
+   const raw=[...deserializePixelBufferSource(paintedBase.highDepthSource).data];
+   assert(raw.length===edgeWords.length&&equal(raw.slice((16*32+12)*4,(16*32+12)*4+4),[0,65535,0,65535]),'native brush exact independent green center words');
+   for(let y=0;y<32;y++)for(let x=0;x<32;x++)if(Math.hypot(x-12,y-16)>4){const i=(y*32+x)*4;assert(equal(raw.slice(i,i+4),edgeWords.slice(i,i+4)),'native brush leaves distant words exact '+x+','+y);}
+   assert(equal(painted.layers.filter(l=>l.id!==originalBase.id),prePaint.layers.filter(l=>l.id!==originalBase.id))&&equal(painted.groups,prePaint.groups),'native brush preserves other complete layers/groups');
+   assert(equal(await contrastSample(),raw.map(v=>Math.round(v/257))),'published brush frame matches persisted native words');
+   assert(await run(()=>{const b=document.querySelector('#undoBtn');if(!b||b.disabled)return false;b.click();return true;}),'actual native brush Undo');
+   await waitFor('native brush Undo restores exact original frame',async()=>equal(await contrastSample(),edgeRgba),16000);
+   const undone=await maskSave('native brush undone');
+   assert(equal(undone.layers,prePaint.layers)&&equal(undone.groups,prePaint.groups),'native brush Undo restores complete persisted state');
+   assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),paintErrorStart),['native-brush-transient']),'exact native brush transient error delta');
+   console.log('RGB16_RASTER_OVERRIDE actual transient rejection, native brush commit and persisted Undo PASS');
+  }finally{
+   await run(()=>{window.__rgb16RecoveryCapture.expectedPhase=null;return true;});
+   if(!brushReleased)await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:brushPoint.x,y:brushPoint.y,button:'left',buttons:0,clickCount:1});
+  }
+
+  const invalidContrast=structuredClone(recoveredContrast);invalidContrast.name='Magnetic unavailable owner';invalidContrast.groups[0].visible=true;invalidContrast.groups[0].blendMode='pass-through';
+  const magneticStart=await run(()=>{const c=window.__rgb16RecoveryCapture;c.expectedPhase='magnetic-unavailable';return c.expectedErrors.length;});
+  assert(await run(project=>{const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(project)],'magnetic-unavailable.zpe',{type:'application/json'}));const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;},invalidContrast),'actual unsupported contrast ZPE open');
+  await waitFor('unavailable contrast owner explicit failure',async()=>equal(await contrastSample(),Array(4096).fill(0))&&await run(()=>document.querySelector('#documentTitle')?.textContent==='Magnetic unavailable owner'&&window.__rgb16RecoveryCapture.expectedErrors.includes('magnetic-unavailable')),16000);
+  const unavailableContrast=await maskSave('magnetic unavailable baseline');
+  await magnetic(false);
+  const afterMagnetic=await maskSave('magnetic unavailable after cancel');
+  assert(equal(afterMagnetic.layers,unavailableContrast.layers)&&equal(afterMagnetic.groups,unavailableContrast.groups)&&equal(await contrastSample(),Array(4096).fill(0)),'magnetic fallback preserves complete persisted state and unavailable frame');
+  assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),magneticStart),['magnetic-unavailable']),'exact magnetic unavailable error delta');
+  console.log('RGB16_MAGNETIC actual contrast snapping and unavailable raw pointer fallback PASS');
+
+
+
  }finally{
   await run(()=>{const state=window.__rgb16RecoveryCapture;if(state){console.error=state.consoleError;URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16RecoveryCapture;}return true;});
  }
@@ -366,6 +640,97 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
    }else if(blendingTools){
     await verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},'valid after recovery',true);
     console.log('RGB16 blending modal: valid background, pending blank, failure clears stale modal pixels, valid recovery PASS');
+    // Actual text draft rejection, stale reset and persisted-state cancellation regression.
+    const saveTextSnapshot=async (label,layerCount=2)=>{
+      const start=await run(()=>window.__rgb16RecoveryCapture.downloads.length);
+      assert(await run(()=>{document.querySelector('[data-menu="file"]').click();const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.textContent.includes('\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c \u043f\u0440\u043e\u0435\u043a\u0442'));if(!action||action.disabled)return false;action.click();return true;}),'actual ZPE save '+label);
+      const project=await waitFor('fresh ZPE snapshot '+label,()=>run(async start=>{const items=window.__rgb16RecoveryCapture.downloads.slice(start).filter(d=>d.name.toLowerCase().endsWith('.zpe'));return items.length===1?JSON.parse(await items[0].blob.text()):null;},start),12000);
+      assert(project.name==='Recovery blending owner'&&project.layers.length===layerCount&&project.groups.length===1&&project.groups[0].clipping===true&&!project.groups[0].visible,'native owner topology '+label);
+      for(const [name,rgba] of [['Recovery base',[65535,0,0,65535]],['Recovery top',[0,65535,0,65535]]]){
+       const l=project.layers.find(x=>x.name===name);
+       assert(l?.highDepthSource&&equal([...deserializePixelBufferSource(l.highDepthSource).data],Array.from({length:4},()=>rgba).flat()),'persisted native words '+name+' '+label);
+      }
+      return {layers:project.layers,groups:project.groups};
+     };
+    // Real blending opacity draft: default style object is unsupported by native
+    // clipped preview, but Apply must persist only opacity and retain RGB16.
+    const blendBefore=await saveTextSnapshot('before blending apply');
+    const blendErrorStart=await run(()=>window.__rgb16RecoveryCapture.expectedErrors.length);
+    await verifyRgb16BlendingConsumer(client,{evaluate,waitFor,assert},'valid before opacity apply');
+    assert(await run(()=>{const capture=window.__rgb16RecoveryCapture;const inputs=document.querySelectorAll('.blending-modal .blending-fields input[type="range"]');if(inputs.length!==2||inputs[0].value!=='100')return false;capture.expectedPhase='blending-opacity-draft';inputs[0].value='50';inputs[0].dispatchEvent(new Event('input',{bubbles:true}));return true;}),'actual blending opacity input');
+    await waitFor('blending opacity draft explicit unsupported preview',()=>run(()=>{const cap=window.__rgb16RecoveryCapture;const c=document.querySelector('.blending-modal .blending-canvas-preview canvas'),v=document.querySelector('#editorCanvas');return c&&cap.expectedErrors.includes('blending-opacity-draft')&&[c,v].every(k=>k.getContext('2d').getImageData(0,0,k.width,k.height).data.every(x=>x===0));}),16000);
+    assert(await run(()=>{const cap=window.__rgb16RecoveryCapture,b=document.querySelector('.blending-modal button[type="submit"]');if(!b||b.disabled)return false;cap.expectedPhase=null;b.click();return !document.querySelector('.blending-modal');}),'actual blending opacity apply');
+    await waitFor('applied native opacity correct red frame',()=>run(()=>{const c=document.querySelector('#editorCanvas');return c.width===2&&c.height===2&&Array.from(c.getContext('2d').getImageData(0,0,2,2).data).join(',')===Array.from({length:4},()=>[255,0,0,128]).flat().join(',');}),16000);
+    const blendAfter=await saveTextSnapshot('after blending apply');
+    const blendExpected=structuredClone(blendBefore);
+    const base=blendExpected.layers.find(l=>l.name==='Recovery base');
+    assert(base&&base.opacity===1,'original base opacity');
+    base.opacity=.5;
+    assert(equal(blendAfter,blendExpected),'blending apply changes only persisted base opacity');
+    assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),blendErrorStart),['blending-opacity-draft']),'exact blending opacity error delta');
+    assert(await run(()=>{const b=document.querySelector('#undoBtn');if(!b||b.disabled)return false;b.click();return true;}),'actual blending opacity undo');
+    await waitFor('blending undo restores red',()=>run(words=>{const c=document.querySelector('#editorCanvas');return c.width===2&&c.height===2&&Array.from(c.getContext('2d').getImageData(0,0,2,2).data).join(',')===words.join(',');},red),16000);
+    assert(equal(await saveTextSnapshot('after blending opacity undo'),blendBefore),'blending undo restores complete persisted state');
+    console.log('RGB16_BLENDING_APPLY actual opacity draft, native Apply and persisted Undo PASS');
+
+     const persistedBeforeText=await saveTextSnapshot('before text draft');
+     const textErrorStart=await run(()=>window.__rgb16RecoveryCapture.expectedErrors.length);
+     const beforeText=await run(()=>({history:document.querySelector('#historyList')?.textContent,layers:document.querySelector('#layersList')?.textContent}));
+    assert(await run(()=>{const capture=window.__rgb16RecoveryCapture;capture.expectedPhase='text-draft-diagnostic';const b=document.querySelector('[data-tool="text"]');if(!b||b.disabled)return false;b.click();return b.classList.contains('active');}),'diagnostic activate real text tool');
+    const point=await run(()=>{const c=document.querySelector('#overlayCanvas'),r=c.getBoundingClientRect();const x=r.left+r.width/4,y=r.top+r.height/4;return document.elementFromPoint(x,y)===c?{x,y}:null;});
+    assert(point,'diagnostic actual text pointer target');
+    for(const type of ['mousePressed','mouseReleased'])await client.send('Input.dispatchMouseEvent',{type,x:point.x,y:point.y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+    await waitFor('diagnostic actual text draft rejects mixed native sources',()=>run(()=>{
+     const capture=window.__rgb16RecoveryCapture,c=document.querySelector('.text-modal .text-preview canvas'),v=document.querySelector('#editorCanvas');
+     return c&&capture.expectedErrors.includes('text-draft-diagnostic')&&document.querySelector('#statusText')?.textContent.includes('Clipped group preview requires supported native RGB16 sources')&&[c,v].every(k=>k.getContext('2d').getImageData(0,0,k.width,k.height).data.every(x=>x===0));
+    }),16000);
+    assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),textErrorStart),['text-draft-diagnostic']),'exact initial text error delta');
+     console.log('TEXT_DRAFT_UNSUPPORTED actual modal and editor blank on unsupported mixed source PASS');
+    const seeded=await run(()=>{
+     const capture=window.__rgb16RecoveryCapture,c=document.querySelector('.text-modal .text-preview canvas'),field=document.querySelector('.text-modal textarea');
+     if(!c||!field)return null;
+     const ctx=c.getContext('2d');ctx.fillStyle='#0d2f53';ctx.fillRect(0,0,c.width,c.height);
+     const words=Array.from(ctx.getImageData(0,0,1,1).data);
+     capture.expectedPhase='text-draft-update';
+     field.value+=' X';field.dispatchEvent(new Event('input',{bubbles:true}));
+     return words;
+    });
+    assert(equal(seeded,[13,47,83,255]),'text draft update stale sentinel');
+    await waitFor('actual text draft update clears stale modal pixels',()=>run(()=>{
+     const capture=window.__rgb16RecoveryCapture,c=document.querySelector('.text-modal .text-preview canvas');
+     return c&&capture.expectedErrors.includes('text-draft-update')&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.every(x=>x===0);
+    }),16000);
+    assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),textErrorStart),['text-draft-diagnostic','text-draft-update']),'exact text draft update error delta');
+     console.log('TEXT_DRAFT_STALE actual input clears sentinel on unsupported source');
+    assert(await run(()=>{const capture=window.__rgb16RecoveryCapture;capture.expectedPhase=null;const b=document.querySelector('.text-modal [data-cancel]');if(!b)return false;b.click();return !document.querySelector('.text-modal');}),'diagnostic actual text cancel');
+    await waitFor('diagnostic cancel restores red native frame',()=>run(()=>{const c=document.querySelector('#editorCanvas');return c.width===2&&c.height===2&&Array.from(c.getContext('2d').getImageData(0,0,2,2).data).join(',')===Array.from({length:4},()=>[255,0,0,255]).flat().join(',');}),16000);
+    const afterText=await run(()=>({history:document.querySelector('#historyList')?.textContent,layers:document.querySelector('#layersList')?.textContent}));
+    assert(equal(beforeText,afterText),'diagnostic cancel preserves visible history/layers');
+    const persistedAfterText=await saveTextSnapshot('after text cancel');
+     assert(equal(persistedBeforeText,persistedAfterText),'actual cancel preserves complete saved layers and groups');
+     console.log('TEXT_DRAFT_CANCEL actual cancel restores red, History, layers and persisted native state PASS');
+     const applyStart=await run(()=>{const capture=window.__rgb16RecoveryCapture;capture.expectedPhase='text-apply-open';return capture.expectedErrors.length;});
+     const applyPoint=await run(()=>{const c=document.querySelector('#overlayCanvas'),r=c.getBoundingClientRect();const x=r.left+r.width/4,y=r.top+r.height/4;return document.elementFromPoint(x,y)===c?{x,y}:null;});
+     assert(applyPoint,'actual text apply pointer target');
+     for(const type of ['mousePressed','mouseReleased'])await client.send('Input.dispatchMouseEvent',{type,x:applyPoint.x,y:applyPoint.y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+     await waitFor('actual text apply modal reaches unavailable preview',()=>run(()=>!!document.querySelector('.text-modal textarea')&&window.__rgb16RecoveryCapture.expectedErrors.includes('text-apply-open')),16000);
+     assert(await run(()=>{const capture=window.__rgb16RecoveryCapture,field=document.querySelector('.text-modal textarea');capture.expectedPhase='text-apply-input';field.value='RGB16 apply control';field.dispatchEvent(new Event('input',{bubbles:true}));return true;}),'actual text apply input');
+     await waitFor('actual updated text draft reaches unavailable preview',()=>run(()=>window.__rgb16RecoveryCapture.expectedErrors.includes('text-apply-input')),16000);
+     assert(await run(()=>{const capture=window.__rgb16RecoveryCapture,b=document.querySelector('.text-modal button[type="submit"]');if(!b||b.disabled)return false;capture.expectedPhase='text-apply-commit';b.click();return true;}),'actual text submit');
+     await waitFor('committed mixed source explicitly unavailable',()=>run(()=>{
+      const capture=window.__rgb16RecoveryCapture,c=document.querySelector('#editorCanvas');
+      return !document.querySelector('.text-modal')&&capture.expectedErrors.includes('text-apply-commit')&&document.querySelector('#statusText')?.textContent.includes('Clipped group preview requires supported native RGB16 sources')&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.every(x=>x===0);
+     }),16000);
+     assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),applyStart),['text-apply-open','text-apply-input','text-apply-commit']),'exact text apply error delta');
+     const applied=await saveTextSnapshot('after text apply',3);
+     const added=applied.layers.filter(l=>l.type==='text');
+     assert(added.length===1&&added[0].text==='RGB16 apply control'&&!added[0].highDepthSource,'actual committed text remains editable and is not disguised as native');
+     assert(equal(applied.layers.filter(l=>l.type!=='text'),persistedBeforeText.layers)&&equal(applied.groups,persistedBeforeText.groups),'text apply preserves original native layers and groups');
+     assert(await run(()=>{const capture=window.__rgb16RecoveryCapture,b=document.querySelector('#undoBtn');if(!b||b.disabled)return false;capture.expectedPhase=null;b.click();return true;}),'actual undo text apply');
+     await waitFor('actual undo restores valid red native frame',()=>run(words=>{const c=document.querySelector('#editorCanvas');return c.width===2&&c.height===2&&Array.from(c.getContext('2d').getImageData(0,0,2,2).data).join(',')===words.join(',');},red),16000);
+     assert(equal(await saveTextSnapshot('after text apply undo'),persistedBeforeText),'undo restores original persisted native layers and groups');
+     console.log('TEXT_DRAFT_APPLY actual commit reports unsupported preview, preserves native data and Undo restores persisted state PASS');
+
    }else{
     assert(recovered.status==='Предпросмотр восстановлен','same-owner successful render must replace only its stale error status; actual='+JSON.stringify(recovered.status));
     console.log('RGB16 current-owner deferred mask error clears scratch, visible and overlay; same-owner visibility recovery PASS');
