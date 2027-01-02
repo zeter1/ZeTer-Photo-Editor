@@ -12,6 +12,7 @@ export async function verifyNativeRgb16GroupBaseClippingUi(client,harness){
 }
 export async function verifyNativeRgb16ClippedGroupUi(client,harness){
  for(const nested of [false,true])await verifyCase(client,harness,nested,false,true);
+ for(const nested of [false,true])await verifyCase(client,harness,nested,true,true);
 }
 async function verifyCase(client,{evaluate,waitFor,assert},nested,groupBase=false,groupClip=false){
  const M=65535,run=(fn,...args)=>evaluate(client,'('+fn.toString()+')(...'+JSON.stringify(args)+')');
@@ -30,9 +31,9 @@ async function verifyCase(client,{evaluate,waitFor,assert},nested,groupBase=fals
   return bottom.slice(0,3).map((v,j)=>Math.round(v*(1-alpha)+stack[j]*alpha)).concat(M);
  }).flat();
  const groups=groupBase?[...(nested?[{key:'outer',name:'Clipping outer',blendMode:'source-over',opacity:1,visible:true}]:[]),{key:'baseGroup',name:'Clipping base group',parentKey:nested?'outer':null,blendMode:'source-over',opacity:baseOpacity,visible:true}]:nested?[{key:'outer',name:'Clipping outer',blendMode:'source-over',opacity:1,visible:true},{key:'inner',name:'Clipping inner',parentKey:'outer',blendMode:'source-over',opacity:1,visible:true}]:[];
- if(groupClip)groups.push({key:'clipGroup',name:'Native clipped folder',parentKey:nested?'inner':null,blendMode:'source-over',opacity:clipOpacity,visible:true,clipping:true});
+ if(groupClip)groups.push({key:'clipGroup',name:'Native clipped folder',parentKey:nested?(groupBase?'outer':'inner'):null,blendMode:'source-over',opacity:clipOpacity,visible:true,clipping:true});
  const fixture=encodePsd({width:2,height:2,bitsPerChannel:16,colorMode:3,groups,layers:[layer('Native clip',clipPixels,groupClip?'clipGroup':groupBase?(nested?'outer':null):(nested?'inner':null),groupClip?1:clipOpacity,!groupClip),layer('Native base',basePixels,groupBase?'baseGroup':(nested?'inner':null),groupBase?1:baseOpacity),layer('Native backdrop',backPixels)],compositePixelBuffer:pixels(expected('source-over'))});
- const fixtureName=groupClip?'native-rgb16-clipped-group-'+(nested?'nested':'flat'):'native-rgb16-clipping';
+ const fixtureName=groupClip?'native-rgb16-clipped-group-'+(groupBase?'group-base-':'')+(nested?'nested':'flat'):'native-rgb16-clipping';
  const importBytes=()=>run((b64,name)=>{
   const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),dt=new DataTransfer();
   dt.items.add(new File([bytes],name+'.psd',{type:'image/vnd.adobe.photoshop'}));
@@ -68,8 +69,8 @@ async function verifyCase(client,{evaluate,waitFor,assert},nested,groupBase=fals
   const project=await saved();
   assert(project.groups.length===groups.length,'ZPE group count');
   if(groupClip)assert(project.name===fixtureName,'ZPE exact owner name');
-  if(groupBase){const g=project.groups.find(x=>x.name==='Clipping base group');assert(g&&project.layers.find(x=>x.name==='Native base').groupId===g.id&&(project.layers.find(x=>x.name==='Native clip').groupId||null)===(g.parentGroupId||null),'ZPE group base topology');}
-  if(groupClip){const g=project.groups.find(x=>x.name==='Native clipped folder'),b=project.layers.find(x=>x.name==='Native base');assert(g?.clipping===true&&g.blendMode==='multiply'&&Math.abs(g.opacity-clipOpacity)<1e-8&&project.layers.find(x=>x.name==='Native clip').groupId===g.id&&(b.groupId||null)===(g.parentGroupId||null),'ZPE clipped group topology and opacity');}
+  if(groupBase){const g=project.groups.find(x=>x.name==='Clipping base group');assert(g&&project.layers.find(x=>x.name==='Native base').groupId===g.id&&((groupClip?project.groups.find(x=>x.name==='Native clipped folder').parentGroupId:project.layers.find(x=>x.name==='Native clip').groupId)||null)===(g.parentGroupId||null)&&Math.abs(g.opacity-baseOpacity)<1e-8,'ZPE group base topology');}
+  if(groupClip){const g=project.groups.find(x=>x.name==='Native clipped folder'),b=project.layers.find(x=>x.name==='Native base');assert(g?.clipping===true&&g.blendMode==='multiply'&&Math.abs(g.opacity-clipOpacity)<1e-8&&project.layers.find(x=>x.name==='Native clip').groupId===g.id&&((groupBase?project.groups.find(x=>x.name==='Clipping base group').parentGroupId:b.groupId)||null)===(g.parentGroupId||null),'ZPE clipped group topology and opacity');}
   for(const [name,words,clipping] of sources){
    const l=project.layers.find(x=>x.name===name);
    assert(Boolean(l?.clipping)===clipping&&l?.blendMode===(clipping?'multiply':'source-over')&&JSON.stringify([...deserializePixelBufferSource(l.highDepthSource).data])===JSON.stringify(words),'ZPE exact '+name);
@@ -83,8 +84,8 @@ async function verifyCase(client,{evaluate,waitFor,assert},nested,groupBase=fals
    const bytes=Uint8Array.from(Buffer.from(await download(),'base64'));
    const parsed=await decodePsd(bytes,{maxPixels:64,maxLayers:16});
    assert(parsed.version===version&&parsed.bitsPerChannel===16&&parsed.layers.length===3&&parsed.groups.length===groups.length,'editable '+format+' RGB16 structure');
-   if(groupBase){const g=parsed.groups.find(x=>x.name==='Clipping base group');assert(g&&parsed.layers.find(x=>x.name==='Native base').groupKey===g.key&&(parsed.layers.find(x=>x.name==='Native clip').groupKey||null)===(g.parentKey||null)&&Math.abs(g.opacity-baseOpacity)<1e-8,'editable group base topology and opacity');}
-   if(groupClip){const g=parsed.groups.find(x=>x.name==='Native clipped folder'),b=parsed.layers.find(x=>x.name==='Native base');assert(g?.clipping===true&&g.blendMode==='multiply'&&Math.abs(g.opacity-clipOpacity)<1e-8&&parsed.layers.find(x=>x.name==='Native clip').groupKey===g.key&&(b.groupKey||null)===(g.parentKey||null),'editable clipped group topology and opacity');}
+   if(groupBase){const g=parsed.groups.find(x=>x.name==='Clipping base group');assert(g&&parsed.layers.find(x=>x.name==='Native base').groupKey===g.key&&((groupClip?parsed.groups.find(x=>x.name==='Native clipped folder').parentKey:parsed.layers.find(x=>x.name==='Native clip').groupKey)||null)===(g.parentKey||null)&&Math.abs(g.opacity-baseOpacity)<1e-8,'editable group base topology and opacity');}
+   if(groupClip){const g=parsed.groups.find(x=>x.name==='Native clipped folder'),b=parsed.layers.find(x=>x.name==='Native base');assert(g?.clipping===true&&g.blendMode==='multiply'&&Math.abs(g.opacity-clipOpacity)<1e-8&&parsed.layers.find(x=>x.name==='Native clip').groupKey===g.key&&((groupBase?parsed.groups.find(x=>x.name==='Clipping base group').parentKey:b.groupKey)||null)===(g.parentKey||null),'editable clipped group topology and opacity');}
    for(const [name,words,clipping] of sources){
     const l=parsed.layers.find(x=>x.name===name);
     assert(Boolean(l?.clipping)===clipping&&l?.blendMode===(clipping?'multiply':'source-over')&&JSON.stringify([...l.pixelBuffer.data])===JSON.stringify(words),'exact '+format+' '+name);
@@ -95,7 +96,7 @@ async function verifyCase(client,{evaluate,waitFor,assert},nested,groupBase=fals
    const reopenedName=groupClip?fixtureName+'-roundtrip-'+format:'native-clip-roundtrip';
    assert(await run((format,name)=>{const item=window.__rgb16ClipCapture.downloads.find(d=>d.name.toLowerCase().endsWith('.'+format));if(!item)return false;const dt=new DataTransfer();dt.items.add(new File([item.blob],name+'.'+format,{type:'application/octet-stream'}));const input=document.querySelector('#fileInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;},format,reopenedName),'actual '+format+' reimport');
    await waitFor('native clipping '+format+' reopened',async()=>await evaluate(client,"document.querySelector('#statusText')?.textContent?.startsWith('PSD/PSB импортирован')")&&(!groupClip||await entryUi(reopenedName,'multiply'))&&await preview('multiply'),16000);
-   console.log(format.toUpperCase()+' '+(nested?'nested':'flat')+(groupClip?' RGB16 clipped-group entry: exact':groupBase?' RGB16 group-base clipping: exact':' RGB16 raster clipping: exact')+' merged/editable words, Properties, History, ZPE, reimport PASS');
+   console.log(format.toUpperCase()+' '+(nested?'nested':'flat')+(groupClip?(groupBase?' RGB16 clipped-group over group-base: exact':' RGB16 clipped-group entry: exact'):groupBase?' RGB16 group-base clipping: exact':' RGB16 raster clipping: exact')+' merged/editable words, Properties, History, ZPE, reimport PASS');
   }
  }finally{
   await run(()=>{const state=window.__rgb16ClipCapture;if(state){URL.createObjectURL=state.url;HTMLAnchorElement.prototype.click=state.click;delete window.__rgb16ClipCapture;}return true;});
