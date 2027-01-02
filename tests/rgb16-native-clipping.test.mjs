@@ -286,3 +286,175 @@ test('hidden and zero-opacity clipped groups consume their sibling entry without
   assert.deepEqual([...preview.data],expected);assert.equal(JSON.stringify(d),before);
  }
 });
+
+
+import { createDocument, createLayerGroup, moveLayer, moveLayerToIndex, moveLayerIntoGroup, moveLayerGroupIntoGroup, removeLayer, removeLayerGroup, duplicateLayer, snapshotDocument, restoreDocument } from '../src/core/state.js';
+import { nativeRgb16IsolatedGroup, prepareNativeRgb16GroupPreviewSources } from '../src/core/native-rgb16-isolated.js';
+
+const topologyGroup=(id,extra={})=>({...createLayerGroup({name:id,blendMode:'source-over',...extra}),id});
+const topologyDoc=()=>{
+ const b=layer('topo-base',[10001,20003,30007,32768]);
+ const c=layer('topo-child',[45009,46011,47013,M],{groupId:'topo-clip'});
+ return {...createDocument({width:2,height:1}),layers:[b,c],groups:[topologyGroup('topo-clip',{clipping:true})],selectedLayerId:b.id};
+};
+async function topologyFrame(doc,expected){
+ const before=JSON.stringify(doc);
+ const preview=await prepareNativeRgb16GroupPreview(doc);
+ assert.ok(preview,'valid topology has native preview');
+ assert.deepEqual([...preview.data],expected);
+ const out=await controller().prepareDocument(doc);
+ assert.equal(out.composite,null);
+ assert.deepEqual([...out.compositePixelBuffer.data],expected);
+ assert.equal(JSON.stringify(doc),before);
+}
+async function topologyRefusal(doc){
+ const before=JSON.stringify(doc);
+ assert.equal(nativeRgb16IsolatedGroup(doc),null);
+ assert.equal(await prepareNativeRgb16GroupPreview(doc),null);
+ await assert.rejects(controller().prepareDocument(doc),/native high-depth/);
+ assert.equal(JSON.stringify(doc),before);
+}
+
+test('clipped-group state edits preserve native words and fail closed for newly orphaned same-parent stacks',async()=>{
+ const expected=[45009,46011,47013,32768,0,0,0,0];
+ for(const operation of ['move','index','delete','reparent-base','reparent-group']){
+  const d=topologyDoc();
+  if(operation.startsWith('reparent')){
+   d.groups.push(topologyGroup('other'));
+   d.layers.push(layer('other-child',[1,2,3,0],{groupId:'other'}));
+  }
+  const b=d.layers[0],c=d.layers[1],g=d.groups[0];
+  const before=snapshotDocument(d),raw=[b.highDepthSource,c.highDepthSource].map(x=>structuredClone(x));
+  await topologyFrame(d,expected);
+  if(operation==='move')assert.equal(moveLayer(d,b.id,1),true);
+  if(operation==='index')assert.equal(moveLayerToIndex(d,b.id,1),true);
+  if(operation==='delete')assert.equal(removeLayer(d,b.id),b);
+  if(operation==='reparent-base')assert.equal(moveLayerIntoGroup(d,b.id,'other'),true);
+  if(operation==='reparent-group')assert.equal(moveLayerGroupIntoGroup(d,g.id,'other'),true);
+  assert.equal(g.clipping,true,operation);
+  assert.deepEqual([b.highDepthSource,c.highDepthSource],raw,operation);
+  await topologyRefusal(d);
+  const restored=restoreDocument(before);
+  assert.equal(restored.groups[0].clipping,true,operation);
+  assert.deepEqual(restored.layers.slice(0,2).map(l=>l.highDepthSource),raw,operation);
+  await topologyFrame(restored,expected);
+ }
+});
+
+test('native group-base visibility, ungroup and duplicate preserve words and explicit clipping topology',async()=>{
+ const d=topologyDoc(), b=d.layers[0],c=d.layers[1],g=d.groups[0];
+ const raw=[b.highDepthSource,c.highDepthSource].map(x=>structuredClone(x));
+ const baseGroup=topologyGroup('topo-base-group');
+ d.groups.unshift(baseGroup);b.groupId=baseGroup.id;
+ const expected=[45009,46011,47013,32768,0,0,0,0];
+ await topologyFrame(d,expected);
+ baseGroup.visible=false;
+ await topologyFrame(d,Array(8).fill(0));
+ baseGroup.visible=true;
+ await topologyFrame(d,expected);
+ const copy=duplicateLayer(d,c.id);
+ assert.ok(copy);assert.notEqual(copy.id,c.id);assert.equal(copy.groupId,g.id);
+ assert.deepEqual(copy.highDepthSource,raw[1]);
+ assert.equal(copy.x,c.x+18);assert.equal(copy.y,c.y+18);
+ await topologyFrame(d,expected);
+ assert.equal(removeLayer(d,copy.id),copy);
+ assert.equal(removeLayerGroup(d,baseGroup.id),baseGroup);
+ assert.equal(b.groupId,null);assert.equal(g.clipping,true);
+ await topologyFrame(d,expected);
+ assert.equal(removeLayerGroup(d,g.id),g);
+ assert.equal(c.groupId,null);
+ assert.deepEqual([b.highDepthSource,c.highDepthSource],raw);
+ assert.equal(c.clipping,false);
+ const out=await controller().prepareDocument(d);
+ assert.deepEqual([...out.compositePixelBuffer.data],[45009,46011,47013,M,0,0,0,0]);
+});
+
+test('clipped-group scratch budgets at preview and export estimate boundaries before masks',async()=>{
+ for(const groupBase of [false,true]){
+  const d=topologyDoc();
+  d.groups[0].mask={enabled:true};
+  if(groupBase){d.groups.unshift(topologyGroup('topo-base-group'));d.layers[0].groupId='topo-base-group';}
+  const fixed=48;
+  const exportPerPixel=groupBase?48:32;
+  const previewPerPixel=exportPerPixel+8;
+  d.width=1;
+  for(const [preview,cap,perPixel] of [[true,32*1024*1024,previewPerPixel],[false,256*1024*1024,exportPerPixel]]){
+   d.height=Math.floor((cap-fixed)/perPixel);
+   assert.equal(nativeRgb16GroupWorkingBytes(d,{preview}),d.height*perPixel+fixed);
+   if(preview)assert.ok(prepareNativeRgb16GroupPreviewSources(d));
+   d.height++;
+   assert.equal(nativeRgb16GroupWorkingBytes(d,{preview}),d.height*perPixel+fixed);
+   assert.ok(nativeRgb16GroupWorkingBytes(d,{preview})>cap);
+   const before=JSON.stringify(d);
+   if(preview)assert.equal(await prepareNativeRgb16GroupPreview(d,{prepareMask(){throw Error('mask prepared above preview budget');}}),null);
+   else await assert.rejects(controller().prepareDocument(d),/native high-depth/);
+   assert.equal(JSON.stringify(d),before);
+  }
+ }
+});
+
+
+test('mixed clipped-group and raster chain: offset masks, hidden entries, zero matte, root/nested and both base types',async()=>{
+ const baseWords=[10001,32003,55007,40011,9001,8003,7007,0,18001,28003,38007,32768];
+ const firstWords=[58013,4001,29017,33019,M,M,M,M];
+ const rasterWords=[5501,43007,21011,39013];
+ const lastWords=[42001,22003,62007,31019];
+ const mask={enabled:true,invert:true,density:.5};
+ const blendClip=(b,s,mode,a)=>blend(b,s,mode).map((v,i)=>Math.round(b[i]*(1-a)+v*a));
+ for(const parent of [null,'outer'])for(const groupBase of [false,true]){
+  const label=JSON.stringify({parent,groupBase});
+  const groups=[
+   {id:'first-group',name:'first-group',parentGroupId:parent,blendMode:'multiply',opacity:.6,visible:true,clipping:true,mask},
+   {id:'last-group',name:'last-group',parentGroupId:parent,blendMode:'difference',opacity:.4,visible:true,clipping:true,mask},
+  ];
+  if(groupBase)groups.push({id:'base-group',name:'base-group',parentGroupId:parent,blendMode:'source-over',opacity:.75,visible:true,mask});
+  if(parent)groups.push({id:parent,name:parent,blendMode:'source-over',visible:true,opacity:1});
+  const base=layer('base',baseWords,{groupId:groupBase?'base-group':parent,...(!groupBase?{opacity:.75,mask}:{})});
+  const first=layer('first',firstWords,{groupId:'first-group'});
+  const raster=layer('raster',rasterWords,{groupId:parent,x:2,clipping:true,opacity:.3,blendMode:'screen'});
+  const last=layer('last',lastWords,{groupId:'last-group',x:2});
+  const d=document([base,first,raster,last],groups);d.width=3;
+  const x0=blendClip(baseWords.slice(0,3),firstWords,'multiply',firstWords[3]/M*.6*128/255);
+  const x2afterRaster=blendClip(baseWords.slice(8,11),rasterWords,'screen',rasterWords[3]/M*.3);
+  const x2=blendClip(x2afterRaster,lastWords,'difference',lastWords[3]/M*.4*128/255);
+  const a0=Math.round(baseWords[3]*.75*128/255),a2=Math.round(baseWords[11]*.75*128/255);
+  const expected=x0.concat(a0,0,0,0,0,x2,a2);
+  const originalSources=d.layers.map(l=>structuredClone(l.highDepthSource));
+  const check=async expected=>{
+   const before=JSON.stringify(d);
+   const out=await maskedController().prepareDocument(d);
+   assert.equal(out.composite,null,label);
+   assert.deepEqual([...out.compositePixelBuffer.data],expected,label);
+   const preview=await prepareNativeRgb16GroupPreview(d,{prepareMask:async(_,bounds)=>Uint8ClampedArray.from({length:bounds.width*bounds.height*4},(_,i)=>i%4===3?128:255)});
+   assert.ok(preview,label);assert.deepEqual([...preview.data],expected,label);
+   assert.equal(JSON.stringify(d),before,label);
+   assert.deepEqual(d.layers.map(l=>l.highDepthSource),originalSources,label);
+   return out;
+  };
+  const out=await check(expected);
+  for(const encode of [encodePsd,encodePsb]){
+   const bytes=new Uint8Array(encode({width:3,height:1,bitsPerChannel:16,colorMode:3,layers:out.layers,groups:out.groups,compositePixelBuffer:out.compositePixelBuffer}));
+   const raw=new DataView(bytes.buffer,bytes.byteOffset+bytes.byteLength-26,26);
+   const matte=(rgb,a)=>rgb.map(v=>Math.round(v*a/M+M-a));
+   const m0=matte(x0,a0),m2=matte(x2,a2);
+   assert.deepEqual(Array.from({length:13},(_,i)=>raw.getUint16(i*2,false)),[0,m0[0],0,m2[0],m0[1],0,m2[1],m0[2],0,m2[2],a0,0,a2],label);
+   const parsed=await decodePsd(bytes,{maxPixels:16,maxLayers:16});
+   for(const [name,words] of [['base',baseWords],['first',firstWords],['raster',rasterWords],['last',lastWords]])assert.deepEqual([...parsed.layers.find(l=>l.name===name).pixelBuffer.data],words,label+' '+name);
+   for(const name of ['first-group','last-group']){
+    const g=parsed.groups.find(g=>g.name===name);assert.equal(g.clipping,true,label);assert.equal(g.mask.pixels[3],128,label);
+    assert.equal(g.parentKey||null,parent?parsed.groups.find(g=>g.name===parent).key:null,label);
+   }
+   assert.equal(parsed.layers.find(l=>l.name==='raster').clipping,true,label);
+  }
+  groups[0].visible=false;
+  await check(baseWords.slice(0,3).concat(a0,0,0,0,0,x2,a2));
+  groups[0].visible=true;groups[0].opacity=0;
+  await check(baseWords.slice(0,3).concat(a0,0,0,0,0,x2,a2));
+  groups[0].opacity=.6;groups[1].visible=false;
+  await check(x0.concat(a0,0,0,0,0,x2afterRaster,a2));
+  groups[1].visible=true;
+  const owner=groupBase?groups.find(g=>g.id==='base-group'):base;
+  owner.visible=false;await check(Array(12).fill(0));
+  owner.visible=true;owner.opacity=0;await check(Array(12).fill(0));
+ }
+});

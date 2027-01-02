@@ -458,6 +458,132 @@ export async function verifyUnavailableClippedGroupRecoveryUi(client,{evaluate,w
    if(!brushReleased)await client.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:brushPoint.x,y:brushPoint.y,button:'left',buttons:0,clickCount:1});
   }
 
+  // Topology edits use actual layer panel command handlers and fresh ZPE saves.
+  const topologyFixture=structuredClone(recoveredContrast);
+  topologyFixture.name='RGB16 topology control';
+  const topoBase=topologyFixture.layers.find(l=>l.name==='Diagnostic base');
+  const topoChild=topologyFixture.layers.find(l=>l.name==='Diagnostic top');
+  const topoClip=topologyFixture.groups[0];
+  topoClip.visible=true;topoClip.collapsed=false;
+  const topoBaseGroup={...structuredClone(topoClip),id:'topology-base-group',name:'Topology base group',clipping:false};
+  const topoOtherGroup={...structuredClone(topoBaseGroup),id:'topology-other-group',name:'Topology other group'};
+  topoBase.groupId=topoBaseGroup.id;
+  topologyFixture.groups.push(topoBaseGroup,topoOtherGroup);
+  const topoOther={...structuredClone(topoChild),id:'topology-other-layer',name:'Topology hidden child',groupId:topoOtherGroup.id,visible:false};
+  topologyFixture.layers.push(topoOther);
+  const topologyErrors=await run(()=>{const c=window.__rgb16RecoveryCapture;c.expectedPhase=null;return c.expectedErrors.length;});
+  assert(await run(project=>{const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(project)],'topology-control.zpe',{type:'application/json'}));const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;},topologyFixture),'actual topology ZPE open');
+  const blankTopology=Array(4096).fill(0);
+  const topologyWait=(label,rgba)=>waitFor(label,async()=>equal(await contrastSample(),rgba),16000);
+  await waitFor('topology valid group-base frame',async()=>equal(await contrastSample(),redRgba)&&await run(()=>document.querySelector('#documentTitle')?.textContent==='RGB16 topology control'),16000);
+  const topologyBefore=await maskSave('topology canonical group base');
+  assert(topologyBefore.groups.length===3&&topologyBefore.layers.length===3,'topology canonical member count');
+  const topologyLayer=(s,id)=>s.layers.find(l=>l.id===id);
+  const topologyGroup=(s,id)=>s.groups.find(g=>g.id===id);
+  const sameTopology=(a,b)=>equal(a.layers,b.layers)&&equal(a.groups,b.groups);
+  assert(equal([...deserializePixelBufferSource(topologyLayer(topologyBefore,topoBase.id).highDepthSource).data],edgeWords),'topology independent native base words');
+  assert(equal([...deserializePixelBufferSource(topologyLayer(topologyBefore,topoChild.id).highDepthSource).data],solidWords),'topology independent native child words');
+  assert(topologyGroup(topologyBefore,topoClip.id).clipping===true&&topologyLayer(topologyBefore,topoBase.id).groupId===topoBaseGroup.id,'topology canonical clipped group and base group');
+
+  const topologyGroupButton=(name,selector)=>run((name,selector)=>{const r=[...document.querySelectorAll('.layer-group-row')].find(x=>x.querySelector('.layer-group-name')?.textContent.includes(name));const b=r?.querySelector(selector);if(!b||b.disabled)return false;b.click();return true;},name,selector);
+  const topologyLayerMenu=(name,label)=>run((name,label)=>{
+   const row=[...document.querySelectorAll('.layer-row')].find(x=>!x.classList.contains('layer-group-row')&&x.querySelector('.layer-name')?.textContent===name);
+   if(!row)return false;
+   row.click();row.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:30,clientY:30}));
+   const action=[...document.querySelectorAll('#menuPopover .menu-item')].find(x=>x.firstElementChild?.textContent===label);
+   if(!action||action.disabled)return false;action.click();return true;
+  },name,label);
+  const topologyHistory=(selector,phase=null)=>run((selector,phase)=>{const b=document.querySelector(selector);if(!b||b.disabled)return false;window.__rgb16RecoveryCapture.expectedPhase=phase;b.click();return true;},selector,phase);
+  const topologyUndo=async(label,expected)=>{
+   assert(await topologyHistory('#undoBtn'),'actual topology Undo '+label);
+   await topologyWait('topology Undo '+label,redRgba);
+   assert(sameTopology(await maskSave('undo '+label),expected),'topology Undo preserves complete persisted state '+label);
+  };
+  assert(await topologyGroupButton('Topology base group','.layer-group-eye'),'actual base group visibility off');
+  await topologyWait('hidden base group suppresses clipped group',blankTopology);
+  const hiddenTopo=structuredClone(topologyBefore);topologyGroup(hiddenTopo,topoBaseGroup.id).visible=false;
+  assert(sameTopology(await maskSave('hidden topology base'),hiddenTopo),'hidden base changes only group visibility');
+  await topologyUndo('base visibility',topologyBefore);
+
+  assert(await topologyLayerMenu('Diagnostic top','\u0414\u0443\u0431\u043b\u0438\u0440\u043e\u0432\u0430\u0442\u044c'),'actual duplicate native group child');
+  await topologyWait('duplicated native child preserves red frame',redRgba);
+  const copiedTopo=await maskSave('duplicated topology child');
+  const copy=copiedTopo.layers.find(l=>!topologyBefore.layers.some(old=>old.id===l.id));
+  const canonicalChild=topologyLayer(topologyBefore,topoChild.id);
+  assert(copiedTopo.layers.length===4&&copy?.groupId===topoClip.id&&copy.x===canonicalChild.x+18&&copy.y===canonicalChild.y+18,'duplicate identity, membership and offset');
+  assert(equal([...deserializePixelBufferSource(copy.highDepthSource).data],solidWords),'duplicate independent native words');
+  assert(equal(copiedTopo.layers.filter(l=>l.id!==copy.id),topologyBefore.layers)&&equal(copiedTopo.groups,topologyBefore.groups),'duplicate preserves all original persisted layers and groups');
+  await topologyUndo('duplicate',topologyBefore);
+
+  assert(await topologyGroupButton('Topology base group','.layer-group-remove'),'actual remove base group without removing child');
+  await topologyWait('ungrouped raster base keeps clipped frame',redRgba);
+  const rootTopo=structuredClone(topologyBefore);rootTopo.groups=rootTopo.groups.filter(g=>g.id!==topoBaseGroup.id);topologyLayer(rootTopo,topoBase.id).groupId=null;
+  assert(sameTopology(await maskSave('raster base topology'),rootTopo),'base group removal preserves native source and other persisted metadata');
+  console.log('RGB16_TOPOLOGY_GROUP_BASE actual visibility, duplicate and ungroup with persisted Undo PASS');
+
+  const topologyRefused=async(phase,expected)=>{
+   await waitFor('topology explicit refusal '+phase,async()=>equal(await contrastSample(),blankTopology)&&await run(phase=>{const c=window.__rgb16RecoveryCapture;return c.expectedErrors.includes(phase)&&document.querySelector('#statusText')?.textContent.includes('Clipped group preview requires supported native RGB16 sources');},phase),16000);
+   assert(sameTopology(await maskSave(phase),expected),'topology exact persisted mutation '+phase);
+   await run(()=>{window.__rgb16RecoveryCapture.expectedPhase=null;return true;});
+  };
+  const topologyPhase=phase=>run(phase=>{window.__rgb16RecoveryCapture.expectedPhase=phase;return true;},phase);
+  const topoMove=structuredClone(rootTopo);
+  const idx=topoMove.layers.findIndex(l=>l.id===topoBase.id);
+  const [movedBase]=topoMove.layers.splice(idx,1);
+  topoMove.layers.splice(topoMove.layers.findIndex(l=>l.id===topoChild.id)+1,0,movedBase);
+  // Selection is established before the failing edit so only the edit's
+  // actual render is expected to emit the diagnostic.
+  await run(()=>{const r=[...document.querySelectorAll('.layer-row')].find(x=>x.querySelector('.layer-name')?.textContent==='Diagnostic base');r.click();return true;});
+  await topologyWait('selected raster base before move',redRgba);
+  await topologyPhase('topology-move');
+  assert(await topologyLayerMenu('Diagnostic base','\u041f\u043e\u0434\u043d\u044f\u0442\u044c \u0441\u043b\u043e\u0439'),'actual move base above its clipped group');
+  await topologyRefused('topology-move',topoMove);
+  await topologyUndo('move',rootTopo);
+  assert(await topologyHistory('#redoBtn','topology-move-redo'),'actual topology Redo');
+  await topologyRefused('topology-move-redo',topoMove);
+  await topologyUndo('move redo',rootTopo);
+
+  await topologyPhase('topology-delete-base');
+  assert(await topologyLayerMenu('Diagnostic base','\u0423\u0434\u0430\u043b\u0438\u0442\u044c'),'actual delete raster base');
+  const deletedTopo=structuredClone(rootTopo);deletedTopo.layers=deletedTopo.layers.filter(l=>l.id!==topoBase.id);
+  await topologyRefused('topology-delete-base',deletedTopo);
+  await topologyUndo('base delete',rootTopo);
+
+  // Dispatch DOM drag events through the real layer panel listeners; no
+  // direct state or command calls and no claim of physical mouse dragging.
+  const topologyDrag=(source,target)=>run((source,target)=>{
+   const rows=[...document.querySelectorAll('.layer-row,.layer-group-row')];
+   const from=rows.find(r=>r.querySelector('.layer-name')?.textContent.includes(source));
+   const to=rows.find(r=>r.querySelector('.layer-group-name')?.textContent.includes(target));
+   if(!from||!to||!from.draggable)return false;
+   const dataTransfer=new DataTransfer();
+   from.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer}));
+   to.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer}));
+   const marked=to.classList.contains('drop-into');
+   to.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer}));
+   from.dispatchEvent(new DragEvent('dragend',{bubbles:true,cancelable:true,dataTransfer}));
+   return marked;
+  },source,target);
+  await topologyPhase('topology-reparent-base');
+  assert(await topologyDrag('Diagnostic base','Topology other group'),'actual layer panel reparent base');
+  const reparentedBase=structuredClone(rootTopo);
+  const [rb]=reparentedBase.layers.splice(reparentedBase.layers.findIndex(l=>l.id===topoBase.id),1);
+  rb.groupId=topoOtherGroup.id;reparentedBase.layers.push(rb);
+  await topologyRefused('topology-reparent-base',reparentedBase);
+  await topologyUndo('base reparent',rootTopo);
+  await topologyPhase('topology-reparent-group');
+  assert(await topologyDrag('Magnetic diagnostic group','Topology other group'),'actual layer panel reparent clipped group');
+  const reparentedGroup=structuredClone(rootTopo);topologyGroup(reparentedGroup,topoClip.id).parentGroupId=topoOtherGroup.id;
+  await topologyRefused('topology-reparent-group',reparentedGroup);
+  await topologyUndo('group reparent',rootTopo);
+  assert(equal(await run(start=>window.__rgb16RecoveryCapture.expectedErrors.slice(start),topologyErrors),['topology-move','topology-move-redo','topology-delete-base','topology-reparent-base','topology-reparent-group']),'exact topology render error phases');
+  assert(await topologyGroupButton('Magnetic diagnostic group','.layer-group-remove'),'actual remove clipped group');
+  await topologyWait('removed clipped folder exposes independent child',redRgba);
+  const ungroupedTopo=structuredClone(rootTopo);ungroupedTopo.groups=ungroupedTopo.groups.filter(g=>g.id!==topoClip.id);topologyLayer(ungroupedTopo,topoChild.id).groupId=null;
+  assert(sameTopology(await maskSave('removed clipped folder'),ungroupedTopo),'removing clipped folder keeps all native layer words and only changes membership');
+  await topologyUndo('clipped group delete',rootTopo);
+  console.log('RGB16_TOPOLOGY actual move, delete, reparent, explicit refusal, persisted Undo/Redo and group removal PASS');
+
   const invalidContrast=structuredClone(recoveredContrast);invalidContrast.name='Magnetic unavailable owner';invalidContrast.groups[0].visible=true;invalidContrast.groups[0].blendMode='pass-through';
   const magneticStart=await run(()=>{const c=window.__rgb16RecoveryCapture;c.expectedPhase='magnetic-unavailable';return c.expectedErrors.length;});
   assert(await run(project=>{const dt=new DataTransfer();dt.items.add(new File([JSON.stringify(project)],'magnetic-unavailable.zpe',{type:'application/json'}));const input=document.querySelector('#projectInput');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return true;},invalidContrast),'actual unsupported contrast ZPE open');
