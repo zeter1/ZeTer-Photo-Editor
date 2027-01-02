@@ -300,6 +300,21 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
     for(const c of [g.buffer,overlay]){const ctx=c.getContext('2d'),image=ctx.createImageData(2,2);image.data.set(words);ctx.putImageData(image,0,0);}
     const observed={scratch:sample(g.buffer),overlay:sample(overlay),visible:sample(visible)};
     if(blendingTools){const c=document.querySelector('.blending-canvas-preview canvas');if(!c)return null;const ctx=c.getContext('2d');ctx.fillStyle='#0d2f53';ctx.fillRect(0,0,c.width,c.height);observed.modal=Array.from(ctx.getImageData(0,0,1,1).data);}
+    // A selected raster layer can redraw independent transform decorations on
+    // pointerleave after the failure. Observe the actual renderer reset synchronously.
+    if(blendingTools){
+     g.overlayResets=[];
+     for(const key of ['width','height']){
+      const descriptor=Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype,key);
+      Object.defineProperty(overlay,key,{configurable:true,get(){return descriptor.get.call(this);},set(value){
+       const rendererReset=g.released&&String(new Error().stack).includes('drainRenderQueue');
+       const before=rendererReset?sample(this):null;
+       descriptor.set.call(this,value);
+       if(rendererReset)g.overlayResets.push({key,before,after:sample(this)});
+      }});
+     }
+     g.restoreOverlayObserver=()=>{delete overlay.width;delete overlay.height;};
+    }
     g.errorLogStart=capture.expectedErrors.length;capture.expectedPhase='current-mask';g.released=true;g.image.dispatchEvent(new Event('error'));
     return observed;
    },marker,blendingTools);
@@ -310,8 +325,22 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
     const row=[...document.querySelectorAll('.layer-group-row')].find(r=>r.querySelector('.layer-group-name')?.textContent===window.__rgb16RecoveryCapture.gate.groupLabel);
     const zero=c=>c?.width===2&&c.height===2&&Array.from(c.getContext('2d').getImageData(0,0,2,2).data).every(v=>v===0);
     return document.querySelector('#documentTitle')?.textContent===window.__rgb16RecoveryCapture.gate.ownerName&&row&&!row.classList.contains('group-hidden')&&
-     document.querySelector('#statusText')?.textContent.includes('Ошибка рендера: Clipped group preview requires supported native RGB16 sources')&&zero(g.buffer)&&zero(document.querySelector('#editorCanvas'))&&zero(document.querySelector('#overlayCanvas'));
+     document.querySelector('#statusText')?.textContent.includes('Ошибка рендера: Clipped group preview requires supported native RGB16 sources')&&zero(g.buffer)&&zero(document.querySelector('#editorCanvas'))&&(g.overlayResets?g.overlayResets.length===2:zero(document.querySelector('#overlayCanvas')));
    }),16000);
+   if(blendingTools){
+    const reset=await run(()=>window.__rgb16RecoveryCapture.gate.overlayResets);
+    const zeros=Array(16).fill(0);
+    assert(equal(reset,[{key:'width',before:marker,after:zeros},{key:'height',before:zeros,after:zeros}]),'renderer synchronously clears all stale overlay pixels before independent decorations; actual='+JSON.stringify(reset));
+    const redraw=await run(()=>{
+     const overlay=document.querySelector('#overlayCanvas');
+     const sample=()=>Array.from(overlay.getContext('2d').getImageData(0,0,2,2).data);
+     overlay.dispatchEvent(new PointerEvent('pointerleave'));
+     const first=sample();
+     overlay.dispatchEvent(new PointerEvent('pointerleave'));
+     return {first,second:sample()};
+    });
+    assert(redraw.first.some(v=>v!==0)&&!equal(redraw.first,marker)&&equal(redraw.first,redraw.second),'actual pointerleave redraws stable selected-layer decorations without stale overlay pixels');
+   }
    const logged=await run(()=>{const capture=window.__rgb16RecoveryCapture,g=capture.gate;return capture.expectedErrors.slice(g.errorLogStart);});
    assert(equal(logged,['current-mask']),'actual current native mask error was logged for this fixture; actual='+JSON.stringify(logged));
    if(consumerTools)await verifyRgb16PixelConsumers(client,{evaluate,assert},'failed');
@@ -381,7 +410,7 @@ async function verifyDeferredClippedGroupFailure(client,{evaluate,waitFor,assert
  }finally{
   await run(()=>{
    const capture=window.__rgb16RecoveryCapture,g=capture?.gate;if(!g)return true;
-   CanvasRenderingContext2D.prototype.clearRect=g.clear;window.Image=g.NativeImage;g.observer?.disconnect();
+   g.restoreOverlayObserver?.();CanvasRenderingContext2D.prototype.clearRect=g.clear;window.Image=g.NativeImage;g.observer?.disconnect();
    if(g.image&&!g.released){g.released=true;g.image.dispatchEvent(new Event('error'));}
    capture.expectedPhase=null;delete capture.gate;return true;
   });
