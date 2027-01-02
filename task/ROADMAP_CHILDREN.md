@@ -9,7 +9,7 @@
 | CAP-16 | CAP-PSD-NATIVE-RGB16-ISOLATED-TOPOLOGY #452 | ACCEPTED bounded | 32 groups, depth 8, contiguous intervals, 16 modes. |
 | CAP-16 | CAP-PSD-NATIVE-RGB16-CLIPPING #453 | ACCEPTED bounded | Same-parent raster base; exact main evidence linked in journal. |
 | CAP-16 | CAP-PSD-NATIVE-RGB16-GROUP-CLIPPING-BASE #454 | ACCEPTED bounded | [Exact-main acceptance](https://github.com/zeter1/ZeTer-Photo-Editor/pull/454#issuecomment-7556296872); isolated group base for contiguous raster clips. |
-| CAP-16 | CAP-PSD-NATIVE-RGB16-CLIPPED-GROUP | IN PROGRESS / diagnosed | [Journal](cap-psd-rgb16-clipped-group.md); binary/model/render/History/ZPE/export; P1 HIGH. |
+| CAP-16 | CAP-PSD-NATIVE-RGB16-CLIPPED-GROUP | CANDIDATE / pre-version CI GREEN; final acceptance pending | [Journal](cap-psd-rgb16-clipped-group.md); binary/model/render/History/ZPE/export; P1 HIGH. |
 
 ## Next decomposition checks (provisional; not additional frozen denominator)
 - CAP-16: audit native editing precision and supported source/mask/profile combinations; adjustment ordering/masks/clipping; clipped-group and pass-through semantics; large document boundaries. Cross-reference CAP-ADJ/CAP-MASK/CAP-ICC/CAP-PSB to avoid double counting. Establish one measurable user result and independent oracle per accepted child.

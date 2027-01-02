@@ -12,6 +12,8 @@ ZeTer Photo Editor is a browser-based image editor with layers, undo/redo and Ca
 
 Keep original files and saved projects separately from browser recovery storage. AI tools require a separate model download. Browser storage availability may depend on the browser and launch mode.
 
+**Version:** 1.61.0. Isolated encoded-sRGB16 groups can be clipped to a same-parent raster or isolated-group base, preserving editable clipping metadata and native words in supported PSD/PSB workflows. Unsupported combinations fail explicitly; this is a bounded contract, not universal Adobe compatibility. Online deployment is not verified.
+
 ## Main features
 
 - Raster, text, shape and adjustment layers; groups, masks and blending modes.
