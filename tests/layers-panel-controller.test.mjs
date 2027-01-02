@@ -100,3 +100,16 @@ test('root listeners are idempotent/removable and stale-document drag cannot mut
   const{doc,low}=makeGroupedDocument();const other=createDocument({width:32,height:32});const h=createHarness(doc);assert.equal(h.controller.bind(),true);assert.equal(h.controller.bind(),false);h.controller.render();h.controller.getLayerRow(low.id).emit('dragstart',{dataTransfer:{setData(){}}});h.setActiveDocument(other);h.container.emit('drop',{target:h.container});assert.equal(h.calls.some(call=>call[0]==='move-layer-root'),false);
   assert.equal(h.controller.destroy(),true);assert.equal(h.controller.destroy(),false);const count=h.calls.length;h.container.emit('drop',{target:h.container});assert.equal(h.calls.length,count);
 });
+
+test('clipped group row displays exact marker and tooltip and clears both on disable',()=>{
+  const {doc,root,child}=makeGroupedDocument();child.clipping=true;
+  const h=createHarness(doc);h.controller.render();
+  const groupName=id=>childWithClass(h.controller.getGroupRow(id),'layer-group-name');
+  assert.equal(groupName(child.id).textContent,'↳ Child');
+  assert.ok(groupName(child.id).title.includes('Обтравочная группа'));
+  assert.equal(groupName(root.id).textContent,'Root');
+  assert.ok(!groupName(root.id).title.includes('Обтравочная группа'));
+  child.clipping=false;h.controller.render();
+  assert.equal(groupName(child.id).textContent,'Child');
+  assert.ok(!groupName(child.id).title.includes('Обтравочная группа'));
+});

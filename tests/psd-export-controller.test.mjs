@@ -32,7 +32,7 @@ test('native 16-bit RGB preparation preserves typed precision and group lineage 
   assert.equal(prepared.layers[0].pixelBuffer.model,'rgb');
   assert.equal(prepared.layers[0].pixelBuffer.bitsPerChannel,16);
   assert.equal(prepared.layers[0].groupKey,'g1');
-  assert.deepEqual(prepared.groups,[{key:'g1',parentKey:null,name:'Native group',visible:true,collapsed:false,opacity:1,blendMode:'pass-through'}]);
+  assert.deepEqual(prepared.groups,[{key:'g1',parentKey:null,name:'Native group',visible:true,collapsed:false,clipping:false,opacity:1,blendMode:'pass-through'}]);
   assert.ok(prepared.compositePixelBuffer);
   assert.equal(prepared.composite,null);
 });

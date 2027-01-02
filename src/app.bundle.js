@@ -1166,12 +1166,13 @@ function createLayersPanelController({ container, state = {}, actions = {}, ui =
     const name = documentRef.createElement('button');
     name.type = 'button';
     name.className = 'layer-name layer-group-name';
-    name.textContent = group.name;
+    name.textContent = group.clipping === true ? '↳ ' + group.name : group.name;
     const groupMode = group.blendMode === 'pass-through' ? 'Pass Through' : (group.blendMode || 'source-over');
     name.title =
       group.name + ' · уровень ' + String(depth + 1) +
       ' · ' + String(directMembers.length) + ' прямых слоёв · ' +
       String(Math.round((group.opacity ?? 1) * 100)) + '% · ' + groupMode +
+      (group.clipping === true ? ' · Обтравочная группа' : '') +
       ' · клик: свернуть/развернуть · двойной клик: переименовать';
     name.onclick = event => {
       event.stopPropagation();
@@ -10821,6 +10822,7 @@ function createLayerGroup(overrides = {}) {
     parentGroupId: null,
     mask: null,
     ...overrides,
+    clipping: overrides.clipping === true,
   };
 }
 
@@ -11070,7 +11072,10 @@ function restoreDocument(snapshot) {
   if (!doc || !Array.isArray(doc.layers)) throw new Error('Неподдерживаемый файл проекта');
   validateProjectVersion(doc);
   if (!Array.isArray(doc.groups)) doc.groups = [];
-  for (const group of doc.groups) if (!('parentGroupId' in group)) group.parentGroupId = null;
+  for (const group of doc.groups) {
+    if (!('parentGroupId' in group)) group.parentGroupId = null;
+    group.clipping = group.clipping === true;
+  }
   normalizeGroupParents(doc.groups);
   doc.colorProfile = sanitizeColorProfile(doc.colorProfile);
   doc.proofProfile = sanitizeColorProfile(doc.proofProfile);
@@ -11705,6 +11710,7 @@ function sanitizeGroup(group, usedIds) {
     visible: group?.visible !== false,
     locked: Boolean(group?.locked),
     collapsed: Boolean(group?.collapsed),
+    clipping: group?.clipping === true,
     opacity: bounded(group?.opacity, 1, 0, 1),
     blendMode: GROUP_BLEND_MODES.has(group?.blendMode) ? group.blendMode : 'pass-through',
     parentGroupId: typeof group?.parentGroupId === 'string' ? shortText(group.parentGroupId, '', 160).trim() || null : null,
@@ -14390,7 +14396,7 @@ function createLayerGroupCommandController({
 
   function commandEditGroupProperties(owner, groupId) {
     const group = exactGroup(owner, groupId);
-    if (!group) return false;
+    if (!group || transaction.blockPendingEdit()) return false;
     if (isGroupLocked(owner, group)) {
       status('Группа или её родитель заблокированы');
       return false;
@@ -14416,6 +14422,13 @@ function createLayerGroupCommandController({
           step: 1,
           required: true,
         },
+        {
+          name: 'clipping',
+          label: 'Обтравочная группа (RGB16)',
+          type: 'select',
+          value: group.clipping === true ? 'enabled' : 'disabled',
+          options: [['disabled', 'Отключена'], ['enabled', 'Включена']],
+        },
         ...(group.mask ? [{
           name: 'maskEnabled', label: 'Растровая маска папки', type: 'select',
           value: group.mask.enabled === false ? 'disabled' : 'enabled',
@@ -14425,7 +14438,8 @@ function createLayerGroupCommandController({
       submitLabel: 'Применить',
       onSubmit: values => {
         const liveGroup = exactGroup(owner, groupId);
-        if (!liveGroup) return true;
+        if (liveGroup !== group) return true;
+        if (transaction.blockPendingEdit()) return false;
         if (isGroupLocked(owner, liveGroup)) {
           status('Группа или её родитель заблокированы');
           return true;
@@ -14440,17 +14454,32 @@ function createLayerGroupCommandController({
           0,
           1,
         );
+        const clipping = values?.clipping === 'enabled' ? true :
+          values?.clipping === 'disabled' ? false : liveGroup.clipping === true;
+        const changedClipping = (liveGroup.clipping === true) !== clipping;
         const maskEnabled = values?.maskEnabled !== 'disabled';
         const changedMask = Boolean(liveGroup.mask) && (liveGroup.mask.enabled !== false) !== maskEnabled;
         if (
-          !changedMask && liveGroup.blendMode === blendMode &&
+          !changedMask && !changedClipping && liveGroup.blendMode === blendMode &&
           Math.abs(Number(liveGroup.opacity ?? 1) - opacity) < 1e-9
         ) {
           return true;
         }
 
+        const candidateGroup = {...liveGroup, blendMode, opacity, clipping,
+          mask: liveGroup.mask ? {...liveGroup.mask, enabled: maskEnabled} : liveGroup.mask};
+        const candidate = {...owner, groups: owner.groups.map(item => item === liveGroup ? candidateGroup : item)};
+        // Disabling an existing clipping flag must remain possible for recovery,
+        // even when other unsupported entries remain. Other edits must not
+        // introduce unsupported native clipped-group preview configurations.
+        if (!(changedClipping && !clipping) && candidate.groups.some(item => item.clipping === true) &&
+            !prepareNativeRgb16GroupPreviewSources(candidate)) {
+          status('Обтравка группы требует поддерживаемых изолированных RGB16-слоёв и базы того же родителя');
+          return false;
+        }
         liveGroup.blendMode = blendMode;
         liveGroup.opacity = opacity;
+        liveGroup.clipping = clipping;
         if (liveGroup.mask) liveGroup.mask.enabled = maskEnabled;
         publish(owner, 'Параметры группы');
         return true;
@@ -15417,11 +15446,14 @@ function syncBlendingPreviewCanvas(preview, {
   sourceCanvas,
   windowTarget = globalThis.window,
 } = {}) {
-  if (!preview || !documentValue || !sourceCanvas || preview.document !== documentValue ||
+  if (!preview || !documentValue || preview.document !== documentValue ||
       !preview.canvas?.isConnected ||
-      documentValue.layers?.find(item => item.id === preview.layer?.id) !== preview.layer ||
-      sourceCanvas.width !== documentValue.width || sourceCanvas.height !== documentValue.height) return false;
+      documentValue.layers?.find(item => item.id === preview.layer?.id) !== preview.layer) return false;
   const canvas = preview.canvas;
+  if (!sourceCanvas || sourceCanvas.width !== documentValue.width || sourceCanvas.height !== documentValue.height) {
+    canvas.width = canvas.width;
+    return false;
+  }
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (width < 1 || height < 1) return false;
@@ -15756,7 +15788,11 @@ function syncTextPreviewCanvas(draft, {
   windowTarget = globalThis.window,
 } = {}) {
   const canvas = draft?.previewCanvas;
-  if (!draft || draft.document !== documentValue || !canvas?.isConnected || !sourceCanvas) return false;
+  if (!draft || draft.document !== documentValue || !canvas?.isConnected) return false;
+  if (!sourceCanvas) {
+    canvas.width = canvas.width;
+    return false;
+  }
   const pixelRatio = Number(windowTarget?.devicePixelRatio) || 1;
   const scale = Number(zoom) || 1;
   const width = Math.max(1, Math.round(canvas.clientWidth * pixelRatio));
@@ -17686,7 +17722,7 @@ function nativeRgb16IsolatedGroup(exportDoc){
   const modes=exactRgb16IsolatedModes;
   const byId=new Map(groups.map(group=>[group.id,group]));
   const ids=new Set(byId.keys());
-  if(ids.size!==groups.length||groups.some(group=>typeof group.id!=='string'||!group.id||!modes.includes(group.blendMode)||group.clipping||
+  if(ids.size!==groups.length||groups.some(group=>typeof group.id!=='string'||!group.id||!modes.includes(group.blendMode)||
     (group.vectorMask?.enabled!==false&&group.vectorMask?.subpaths?.length)))return null;
   const ancestors=new Map(), activeGroupIds=new Set();
   for(const group of groups){
@@ -17729,8 +17765,8 @@ function nativeRgb16IsolatedGroup(exportDoc){
   }
   const groupClippingBaseIds=new Set();
   if(clipping){
-    // A non-clipped isolated group is one structural sibling/base. Hidden
-    // bases still consume their clips; a clipped group remains unsupported.
+    // Each isolated subtree is one sibling entry. Clipped groups retain
+    // the preceding same-parent base, including structurally hidden bases.
     const check=parent=>{
       const range=parent?intervals.get(parent.id):{first:0,last:exportDoc.layers.length-1};
       const nested=children.get(parent?.id||null);
@@ -17739,7 +17775,11 @@ function nativeRgb16IsolatedGroup(exportDoc){
         const group=nested?.get(i);
         if(group){
           if(!check(group))return false;
-          base=true;baseGroup=group.id;i=intervals.get(group.id).last;continue;
+          if(group.clipping===true){
+            if(!base)return false;
+            if(baseGroup)groupClippingBaseIds.add(baseGroup);
+          }else{base=true;baseGroup=group.id;}
+          i=intervals.get(group.id).last;continue;
         }
         const layer=exportDoc.layers[i];
         if(layer.type!=='raster')return false;
@@ -17771,34 +17811,48 @@ function buildNativeRgb16IsolatedComposite(exportDoc,planned,prepared,plan,expor
         opacity:clamp(Number(layer.opacity??1),0,1),blendMode:layer.blendMode||'source-over',
         maskPixels:exported.mask&&!exported.mask.disabled?exported.mask.pixels:null};
     };
+    const makeGroupEntry=group=>{
+      const groupMetadata=metadata.get(group.id);
+      if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
+      if(groupMetadata.visible===false||groupMetadata.opacity<=0)return null;
+      const isolated=build(group);
+      if(!isolated)return null;
+      return {buffer:isolated,x:0,y:0,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
+        maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null};
+    };
     const consumeClips=baseEnd=>{
       const clips=[];
       let end=baseEnd;
-      while(end<interval.last&&!children?.has(end+1)&&planned[end+1].layer.clipping===true&&
-        (planned[end+1].layer.groupId||null)===parentId){
-        const clip=planned[++end].layer;
-        if(clip.visible!==false&&Number(clip.opacity??1)>0)clips.push(end);
+      while(end<interval.last){
+        const group=children?.get(end+1);
+        if(group){
+          if(group.clipping!==true)break;
+          clips.push({group});
+          end=plan.intervals.get(group.id).last;
+          continue;
+        }
+        const clip=planned[end+1].layer;
+        if(clip.clipping!==true||(clip.groupId||null)!==parentId)break;
+        end++;
+        if(clip.visible!==false&&Number(clip.opacity??1)>0)clips.push({index:end});
       }
       return {end,clips};
     };
     const appendStack=(entry,clips)=>{
-      if(clips.length)entry.buffer=compositeNativeRgb16ClippingStack(entry,clips.map(makeEntry));
+      const activeClips=clips.map(clip=>clip.group?makeGroupEntry(clip.group):makeEntry(clip.index)).filter(Boolean);
+      if(activeClips.length)entry.buffer=compositeNativeRgb16ClippingStack(entry,activeClips);
       entries.push(entry);
     };
     for(let i=interval.first;i<=interval.last;i++){
       const nested=children?.get(i);
       if(nested){
-        const groupMetadata=metadata.get(nested.id);
-        if(!groupMetadata)throw new Error('Native RGB16 isolated group metadata unavailable');
+        if(nested.clipping===true)throw new Error('Unexpected orphan native RGB16 clipping group');
         const {end,clips}=consumeClips(plan.intervals.get(nested.id).last);
         i=end;
-        // The isolated native result is a document-sized straight-alpha
-        // base. The parent applies its mask, opacity and blend only once.
-        if(groupMetadata.visible!==false&&groupMetadata.opacity>0){
-          const isolated=build(nested);
-          if(isolated)appendStack({buffer:isolated,x:0,y:0,blendMode:groupMetadata.blendMode,opacity:groupMetadata.opacity,
-            maskPixels:groupMetadata.mask&&!groupMetadata.mask.disabled?groupMetadata.mask.pixels:null},clips);
-        }
+        // Group opacity/mask/blend belong to the parent stack, not to the
+        // isolated child surface. Hidden/empty bases consume the same span.
+        const entry=makeGroupEntry(nested);
+        if(entry)appendStack(entry,clips);
         continue;
       }
       const layer=planned[i].layer,layerGroupId=layer.groupId||null;
@@ -17830,7 +17884,8 @@ function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
     const plan=nativeRgb16IsolatedGroup(doc);
     if(!plan)return Infinity;
     // One additional full-document Uint16 RGBA scratch per group used as
-    // a clipping base. The original isolated surfaces remain counted above.
+    // a clipping base. The original isolated surfaces (including clipped
+    // groups retained as sources) remain counted above.
     bytes+=8*pixels*plan.groupClippingBaseIds.size;
   }
   for(const layer of doc.layers){
@@ -17848,7 +17903,10 @@ function nativeRgb16GroupWorkingBytes(doc,{preview=false}={}){
 
 // Bounded two-level advanced blends and independent roots use
 // the typed composite. Preserve existing HDR/exposure/filter/paint previews.
-async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareMask}={}){
+// Shared bounded preflight for property edits and rendering. Validates and
+// decodes native sources before any live property mutation; masks are prepared
+// only by the actual renderer after this preflight.
+function prepareNativeRgb16GroupPreviewSources(doc,{rasterOverrides=null}={}){
   if(rasterOverrides?.size || doc.colorProfile?.kind==='icc')return null;
   const groups=doc.groups||[];
   const clipping=nativeRgb16ClippingRequested(doc);
@@ -17874,6 +17932,13 @@ async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareM
       String(nativePixelBuffer.colorSpace).toLowerCase()!=='srgb')return null;
     planned.push({layer,nativePixelBuffer,bounds:{x:Number(layer.x),y:Number(layer.y),width:nativePixelBuffer.width,height:nativePixelBuffer.height}});
   }
+  return {plan,planned};
+}
+async function prepareNativeRgb16GroupPreview(doc,{rasterOverrides=null,prepareMask}={}){
+  const sources=prepareNativeRgb16GroupPreviewSources(doc,{rasterOverrides});
+  if(!sources)return null;
+  const {plan,planned}=sources;
+  const groups=doc.groups||[];
   const active=item=>item.visible!==false&&Number(item.opacity??1)>0;
   const groupActive=group=>plan.activeGroupIds.has(group.id);
   const mask=async(layer,bounds,visible)=>{
@@ -18678,7 +18743,12 @@ async function renderDocument(canvas, doc, { checker = false, rasterOverrides = 
     const image=contentCtx.createImageData(doc.width,doc.height);
     image.data.set(pixelBufferToToneMappedRgba8Preview(nativePreview));
     contentCtx.putImageData(image,0,0);
-  }else await renderGroupHierarchy(contentCanvas, contentCtx, doc, rasterOverrides);
+  }else{
+    // Canvas group hierarchy does not implement group-as-clip semantics.
+    // Never present an unsupported clipped folder as an independent layer.
+    if((doc.groups||[]).some(group=>group.clipping===true))throw new Error('Clipped group preview requires supported native RGB16 sources');
+    await renderGroupHierarchy(contentCanvas, contentCtx, doc, rasterOverrides);
+  }
 
   if(needsCheckerBackdrop){
     ctx.clearRect(0,0,doc.width,doc.height);
@@ -23052,7 +23122,9 @@ function createSelectionMaskController({
     if (layer.type === 'adjustment') {
       ctx.imageSmoothingEnabled = true;
       if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(getSourceCanvas(), 0, 0, ownerDocument.width, ownerDocument.height, 0, 0, width, height);
+      const sourceCanvas = getSourceCanvas();
+      if (!sourceCanvas || ownerDocument !== getDocument()) return null;
+      ctx.drawImage(sourceCanvas, 0, 0, ownerDocument.width, ownerDocument.height, 0, 0, width, height);
     } else {
       ctx.scale(factor, factor);
       const plain = {
@@ -23277,6 +23349,7 @@ function createSelectionMaskController({
     const alpha = new Uint8ClampedArray(width * height);
     for (let index = 0; index < alpha.length; index += 1) alpha[index] = image.data[index * 4 + 3];
     const sourceRgba = await selectionRefineSourceRgba(layer, sourceWidth, sourceHeight, previewScale, ownerDocument);
+    if (!sourceRgba) return null;
     return { alpha, sourceRgba, width, height, scale:previewScale, sourceWidth, sourceHeight };
   }
 
@@ -27304,6 +27377,7 @@ function createPsdImportController({
           name:sourceGroup.name||'PSD Group',
           visible:sourceGroup.visible!==false,
           collapsed:Boolean(sourceGroup.collapsed),
+          clipping:sourceGroup.clipping===true,
           opacity:clamp(Number(sourceGroup.opacity??1),0,1),
           blendMode:sourceGroup.blendMode||'pass-through',
         });
@@ -27729,7 +27803,8 @@ function createPsdExportController({
       ['color','hue','saturation','luminosity'].includes(entry.blendMode));
     const nativeExactBuffers=new Map();
     const separableFolderRequested=(exportDoc.groups||[]).some(group=>exactSeparableFolderModes.includes(group.blendMode));
-    const requiresExactNative=hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested || nativeRgb16IsolatedExactRequested(exportDoc));
+    const clippedGroupRequested=(exportDoc.groups||[]).some(group=>group.clipping===true);
+    const requiresExactNative=clippedGroupRequested || (hasNativePrecision && (nonSeparable.length>0 || separableFolderRequested || nativeRgb16IsolatedExactRequested(exportDoc)));
     const clipping=nativeRgb16ClippingRequested(exportDoc);
     const isolatedRgb16Group=nativeRgb16IsolatedGroup(exportDoc);
     const nativeExactRgb16 = (requiresExactNative || (hasNativePrecision && isolatedRgb16Group)) && ((!clipping&&!(exportDoc.groups||[]).length) || isolatedRgb16Group) &&
@@ -27794,6 +27869,7 @@ function createPsdExportController({
         name:group.name||'Group',
         visible:group.visible!==false,
         collapsed:Boolean(group.collapsed),
+        clipping:group.clipping===true,
         opacity:clamp(Number(group.opacity??1),0,1),
         blendMode:group.blendMode||'pass-through',
         ...(group.mask?{mask:{
@@ -30011,6 +30087,7 @@ function reconstructPsdGroups(records, warnings, documentWidth, documentHeight) 
       group.collapsed = divider === 2;
       group.visible = !(record.flags & 0x02);
       group.opacity = record.opacity / 255;
+      group.clipping = Boolean(record.clipping);
       group.blendKey = record.sectionBlendKey || record.blendKey || 'pass';
       const maskPixels = buildMaskRgba(record, record.decodedChannels?.get(-2), documentWidth, documentHeight, {targetLeft:0,targetTop:0});
       if (maskPixels) group.mask = { pixels:maskPixels, disabled:Boolean(record.mask?.disabled) };
@@ -30046,6 +30123,7 @@ function reconstructPsdGroups(records, warnings, documentWidth, documentHeight) 
       visible: group.visible !== false,
       effectiveVisible: visible,
       opacity: group.opacity,
+      clipping: group.clipping === true,
       blendMode: groupBlendModeFor(group.blendKey || 'pass', warnings, path.join(' / ')),
       mask: group.mask,
     };
@@ -30990,6 +31068,7 @@ function normalizeExportGroups(groups = []) {
       name: String(group?.name || 'Group').slice(0, 240),
       visible: group?.visible !== false,
       collapsed: Boolean(group?.collapsed),
+      clipping: group?.clipping === true,
       opacity: Math.max(0, Math.min(1, Number(group?.opacity ?? 1))),
       blendMode: group?.blendMode === 'pass-through' || group?.blendMode in PSD_BLEND_KEYS ? group.blendMode : 'pass-through',
       mask: group?.mask?.pixels ? group.mask : null,
@@ -31022,6 +31101,7 @@ function makeExportGroupMarker(group, sectionDivider, version, bitsPerChannel, d
     width: 0,
     height: 0,
     opacity: folder ? group.opacity : 1,
+    clipping: folder && group.clipping === true,
     blendMode: 'source-over',
     visible: folder ? group.visible : false,
     transparencyProtected: false,
@@ -31508,6 +31588,8 @@ let renderVersion = 0;
 let renderFrame = 0;
 let renderBusy = false;
 let renderPending = null;
+let publishedRender = null;
+let renderFailureStatus = null;
 const renderBuffer = document.createElement('canvas');
 let dirty = false;
 let documentChangeSerial = 0;
@@ -31526,7 +31608,11 @@ let hoverPoint = null;
 let smartSnapEnabled = true;
 let smartGuides = { x:null, y:null };
 
-function setStatus(message) { els.status.textContent = message; }
+function setStatus(message) {
+  // An unrelated status publication supersedes any previous render error.
+  renderFailureStatus = null;
+  els.status.textContent = message;
+}
 
 const colorManagementController = createColorManagementController({
   state: { getDocument: () => doc, commit },
@@ -31641,7 +31727,7 @@ const selectionMaskController = createSelectionMaskController({
   },
   rendering: {
     renderLayer,
-    getSourceCanvas: () => els.canvas,
+    getSourceCanvas: () => currentRenderSource(els.canvas),
   },
   ui: {
     showModal: options => showModal(options),
@@ -31712,7 +31798,7 @@ const layerBlendingController = createLayerBlendingController({
     markTransientChange: () => { documentChangeSerial += 1; },
     blockPendingDocumentEdit,
   },
-  renderApi: { render, updateLayerControls, getSourceCanvas: () => els.canvas },
+  renderApi: { render, updateLayerControls, getSourceCanvas: () => currentRenderSource(els.canvas) },
   ui: {
     modalRoot: els.modalRoot,
     blendControl: els.blend,
@@ -32120,7 +32206,7 @@ const textEditController = createTextEditController({
     updateLayers: () => layersPanelController.render(),
     refreshInspectorPanels,
     drawOverlay,
-    getSourceCanvas: () => renderBuffer,
+    getSourceCanvas: () => currentRenderSource(renderBuffer),
     getZoom: () => zoom,
     getToolOpacity: () => Number(els.toolOpacity.value) / 100,
   },
@@ -32576,7 +32662,7 @@ const selectionGestures = createSelectionGestureController({
     getCurrentTool: () => currentTool,
     getZoom: () => zoom,
     getDocument: () => doc,
-    getCanvasContext: () => els.canvas.getContext('2d', { alpha:true }),
+    getCanvasContext: () => currentRenderSource(els.canvas)?.getContext('2d', { alpha:true }),
   },
   ui: {
     setSelectionTypeValue: value => { if (els.selectionType) els.selectionType.value = value; },
@@ -33018,9 +33104,17 @@ function selectionIntersectsLayer(layer, shape = selectionShape) {
   return selectionBoundsSnapshot.x < bounds.x+bounds.width && selectionBoundsSnapshot.x+selectionBoundsSnapshot.width > bounds.x && selectionBoundsSnapshot.y < bounds.y+bounds.height && selectionBoundsSnapshot.y+selectionBoundsSnapshot.height > bounds.y;
 }
 
+function isCurrentRender(request) {
+  return Boolean(request && request.version === renderVersion && request.owner === doc && request.sessionId === activeSessionId);
+}
+
+function currentRenderSource(canvas) {
+  return isCurrentRender(publishedRender) ? canvas : null;
+}
+
 function render({ paintPreview = false } = {}) {
   const version = ++renderVersion;
-  renderPending = { paintPreview, version };
+  renderPending = { paintPreview, version, owner: doc, sessionId: activeSessionId };
   if (renderBusy || renderFrame) return;
   renderFrame = requestAnimationFrame(() => {
     renderFrame = 0;
@@ -33033,16 +33127,21 @@ async function drainRenderQueue() {
   const request = renderPending;
   renderPending = null;
   renderBusy = true;
+  let framePublished = false;
   try {
+    if (!isCurrentRender(request)) return;
     const rasterOverrides = request.paintPreview ? rasterEdit.paintPreviewOverrides() : null;
     const previewDoc = textEditController.documentWithPreview(doc);
     await renderDocument(renderBuffer, previewDoc, { checker: false, rasterOverrides });
     if (request.version !== renderVersion) return;
+    if (!isCurrentRender(request)) return;
     if (els.canvas.width !== doc.width) els.canvas.width = doc.width;
     if (els.canvas.height !== doc.height) els.canvas.height = doc.height;
     const visibleCtx = els.canvas.getContext('2d', { alpha: true });
     visibleCtx.clearRect(0, 0, doc.width, doc.height);
     visibleCtx.drawImage(renderBuffer, 0, 0);
+    publishedRender = request;
+    framePublished = true;
     // Display-only diagnostic: never touch renderBuffer, layer previews or exports.
     if (rawClippingWarningEnabled && selected()?.rawDng && !request.paintPreview) {
       const summaryOutput=els.props.querySelector('[data-raw-clipping-summary]');
@@ -33053,7 +33152,7 @@ async function drainRenderQueue() {
           if(summaryOutput)summaryOutput.textContent='Анализ большого RGB кадра…';
           summary=await markDisplayClippingWarningOnCanvas(visibleCtx,{
             width:doc.width,height:doc.height,
-            shouldContinue:()=>request.version===renderVersion,
+            shouldContinue:()=>isCurrentRender(request),
             yieldFrame:()=>new Promise(resolve=>requestAnimationFrame(resolve)),
           });
         }else{
@@ -33061,14 +33160,15 @@ async function drainRenderQueue() {
           summary=markDisplayClippingWarning(pixels.data);
           visibleCtx.putImageData(pixels,0,0);
         }
-        if(summary&&request.version===renderVersion&&summaryOutput)summaryOutput.textContent=
+        if(summary&&isCurrentRender(request)&&summaryOutput)summaryOutput.textContent=
           'Света: '+summary.highlights+' · тени: '+summary.shadows+
           ' из '+summary.eligible+' видимых пикселей';
       }catch(error){
-        if(request.version===renderVersion&&summaryOutput)
+        if(isCurrentRender(request)&&summaryOutput)
           summaryOutput.textContent='Анализ RGB недоступен: '+error.message;
       }
     }
+    if (!isCurrentRender(request)) return;
     textEditController.syncPreviewCanvas();
     layerBlendingController.syncPreviewCanvas();
     if (!request.paintPreview) {
@@ -33076,9 +33176,32 @@ async function drainRenderQueue() {
       if (els.overlay.height !== doc.height) els.overlay.height = doc.height;
       drawOverlay();
     }
+    // Recover only the still-visible error owned by the renderer. Preserve
+    // newer command/project statuses and never publish from a stale request.
+    if (isCurrentRender(request) && renderFailureStatus !== null && els.status.textContent === renderFailureStatus) {
+      setStatus('Предпросмотр восстановлен');
+    }
   } catch (error) {
+    if (request.version !== renderVersion) return;
+    if (!isCurrentRender(request)) return;
     console.error(error);
-    setStatus(`Ошибка рендера: ${error.message}`);
+    if (framePublished) {
+      // A diagnostic/overlay error must not discard an already valid frame.
+      setStatus(`Ошибка обновления предпросмотра: ${error.message}`);
+      return;
+    }
+    publishedRender = null;
+    // Reset all surfaces, including any partially drawn or foreign-document pixels.
+    for (const canvas of [renderBuffer, els.canvas, els.overlay]) {
+      canvas.width = doc.width;
+      canvas.height = doc.height;
+    }
+    const failureStatus = `Ошибка рендера: ${error.message}`;
+    setStatus(failureStatus);
+    renderFailureStatus = failureStatus;
+    // Keep document editing available; preview consumers must not reuse stale pixels.
+    try { textEditController.syncPreviewCanvas(); } catch (previewError) { console.error(previewError); }
+    try { layerBlendingController.syncPreviewCanvas(); } catch (previewError) { console.error(previewError); }
   } finally {
     renderBusy = false;
     if (renderPending && !renderFrame) {
@@ -34016,6 +34139,7 @@ function finishPenPath({forceClosed=false}={}){
   return false;
 }
 function magicWandSelect(point){
+  if (!currentRenderSource(els.canvas)) { setStatus('Предпросмотр недоступен'); return false; }
   const width=els.canvas.width,height=els.canvas.height,total=width*height;if(total>8_000_000){toast('Волшебная палочка: изображение слишком большое для безопасного выделения','warn');setStatus('Уменьшите изображение до 8 МП для волшебной палочки');return false;}
   const x0=clamp(Math.floor(point.x),0,width-1),y0=clamp(Math.floor(point.y),0,height-1);const data=els.canvas.getContext('2d',{alpha:true}).getImageData(0,0,width,height).data;const seed=(y0*width+x0)*4;const target=[data[seed],data[seed+1],data[seed+2],data[seed+3]];const tolerance=(Number(els.fillTolerance?.value)||0)*4.42;const selectedMask=new Uint8Array(total);const queue=new Int32Array(total);let head=0,tail=0;queue[tail++]=y0*width+x0;selectedMask[y0*width+x0]=1;
   const similar=index=>{const i=index*4;return Math.abs(data[i]-target[0])+Math.abs(data[i+1]-target[1])+Math.abs(data[i+2]-target[2])+Math.abs(data[i+3]-target[3])<=tolerance;};while(head<tail){const index=queue[head++],x=index%width,y=(index/width)|0;const neighbors=[];if(x>0)neighbors.push(index-1);if(x+1<width)neighbors.push(index+1);if(y>0)neighbors.push(index-width);if(y+1<height)neighbors.push(index+width);for(const next of neighbors)if(!selectedMask[next]&&similar(next)){selectedMask[next]=1;queue[tail++]=next;}}
@@ -34082,6 +34206,7 @@ async function setCloneSource(point) {
   drawOverlay();
   return true;}
 function pickColor(p) {
+  if (!currentRenderSource(els.canvas)) { setStatus('Предпросмотр недоступен'); return; }
   const ctx=els.canvas.getContext('2d', { alpha:true });
   const x=clamp(Math.floor(p.x),0,Math.max(0,doc.width-1));
   const y=clamp(Math.floor(p.y),0,Math.max(0,doc.height-1));

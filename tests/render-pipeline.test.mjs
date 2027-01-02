@@ -97,3 +97,13 @@ test('checkerboard is composited behind transparent document content after adjus
   assert.match(render, /drawChecker\(ctx,doc\.width,doc\.height\)/);
   assert.match(render, /ctx\.drawImage\(contentCanvas,0,0\)/);
 });
+
+test('render queue suppresses superseded failure before publishing status', () => {
+  // Supplemental source contract; real current-owner recovery is exercised
+  // by browser-rgb16-raster-clipping-smoke.mjs, not by executing sliced source.
+  const queue = main.slice(main.indexOf('async function drainRenderQueue()'), main.indexOf('function drawOverlay()'));
+  const failure = queue.slice(queue.lastIndexOf('} catch (error) {'), queue.lastIndexOf('} finally {'));
+  assert.ok(failure.includes('setStatus('), 'render failure must be explicit');
+  const staleGuard = failure.search(/if\s*\(\s*request\.version\s*!==\s*renderVersion\s*\)\s*return\s*;/);
+  assert.ok(staleGuard >= 0 && staleGuard < failure.indexOf('setStatus('), 'stale failure must not overwrite live status');
+});

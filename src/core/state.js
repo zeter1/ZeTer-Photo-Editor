@@ -242,6 +242,7 @@ export function createLayerGroup(overrides = {}) {
     parentGroupId: null,
     mask: null,
     ...overrides,
+    clipping: overrides.clipping === true,
   };
 }
 
@@ -511,7 +512,10 @@ export function restoreDocument(snapshot) {
   if (!doc || !Array.isArray(doc.layers)) throw new Error('Неподдерживаемый файл проекта');
   validateProjectVersion(doc);
   if (!Array.isArray(doc.groups)) doc.groups = [];
-  for (const group of doc.groups) if (!('parentGroupId' in group)) group.parentGroupId = null;
+  for (const group of doc.groups) {
+    if (!('parentGroupId' in group)) group.parentGroupId = null;
+    group.clipping = group.clipping === true;
+  }
   normalizeGroupParents(doc.groups);
   doc.colorProfile = sanitizeColorProfile(doc.colorProfile);
   doc.proofProfile = sanitizeColorProfile(doc.proofProfile);
@@ -1159,6 +1163,7 @@ function sanitizeGroup(group, usedIds) {
     visible: group?.visible !== false,
     locked: Boolean(group?.locked),
     collapsed: Boolean(group?.collapsed),
+    clipping: group?.clipping === true,
     opacity: bounded(group?.opacity, 1, 0, 1),
     blendMode: GROUP_BLEND_MODES.has(group?.blendMode) ? group.blendMode : 'pass-through',
     parentGroupId: typeof group?.parentGroupId === 'string' ? shortText(group.parentGroupId, '', 160).trim() || null : null,
